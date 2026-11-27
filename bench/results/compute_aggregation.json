@@ -1,0 +1,1335 @@
+{
+  "mode": "warm (400 ms sustained load before each timed run)",
+  "workloads": [
+    {
+      "name": "resident_hash",
+      "items": 67108864,
+      "iters": 256,
+      "in_bytes_per_item": 0,
+      "out_bytes_per_item": 0,
+      "chunk_items": 1048576,
+      "cost_model": [
+        {
+          "gpu": 0,
+          "kernel_items_per_s": 6.61045e+09,
+          "h2d_GBps": 39.1716,
+          "d2h_GBps": 37.9418,
+          "per_item_cost_ns": 0.151276
+        },
+        {
+          "gpu": 1,
+          "kernel_items_per_s": 1.95048e+09,
+          "h2d_GBps": 0.79591,
+          "d2h_GBps": 0.844817,
+          "per_item_cost_ns": 0.512695
+        }
+      ],
+      "bandwidth_aware_reason": "2 GPUs, predicted 8.14 ms vs 10.45 ms single (1.28x)",
+      "runs": [
+        {
+          "strategy": "single0",
+          "wall_ms_median": 11.4045,
+          "wall_ms_all": [
+            11.3611,
+            11.4045,
+            11.5683
+          ],
+          "speedup_vs_single0": 1,
+          "model_predicted_ms": 10.4519,
+          "verified": true,
+          "verification": "checksum 0xaada0003 vs ref 0xaada0003",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 64,
+              "items": 67108864,
+              "finish_ms": 11.2261,
+              "host_record_submit_ms": 0.9748,
+              "host_wait_ms": 10.1477
+            },
+            {
+              "gpu": 1,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            }
+          ]
+        },
+        {
+          "strategy": "single1",
+          "wall_ms_median": 37.1988,
+          "wall_ms_all": [
+            37.1764,
+            37.1988,
+            37.5576
+          ],
+          "speedup_vs_single0": 0.306582,
+          "model_predicted_ms": 34.7064,
+          "verified": true,
+          "verification": "checksum 0xaada0003 vs ref 0xaada0003",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            },
+            {
+              "gpu": 1,
+              "chunks": 64,
+              "items": 67108864,
+              "finish_ms": 37.0404,
+              "host_record_submit_ms": 1.2097,
+              "host_wait_ms": 35.7197
+            }
+          ]
+        },
+        {
+          "strategy": "equal",
+          "wall_ms_median": 18.9025,
+          "wall_ms_all": [
+            18.8896,
+            18.9025,
+            18.9067
+          ],
+          "speedup_vs_single0": 0.603333,
+          "model_predicted_ms": 17.5032,
+          "verified": true,
+          "verification": "checksum 0xaada0003 vs ref 0xaada0003",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 32,
+              "items": 33554432,
+              "finish_ms": 5.7574,
+              "host_record_submit_ms": 0.4755,
+              "host_wait_ms": 5.1808
+            },
+            {
+              "gpu": 1,
+              "chunks": 32,
+              "items": 33554432,
+              "finish_ms": 18.7453,
+              "host_record_submit_ms": 0.5728,
+              "host_wait_ms": 18.0253
+            }
+          ]
+        },
+        {
+          "strategy": "proportional",
+          "wall_ms_median": 9.0733,
+          "wall_ms_all": [
+            9.0197,
+            9.0733,
+            9.0907
+          ],
+          "speedup_vs_single0": 1.25693,
+          "model_predicted_ms": 8.364,
+          "verified": true,
+          "verification": "checksum 0xaada0003 vs ref 0xaada0003",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 49,
+              "items": 51380224,
+              "finish_ms": 8.6579,
+              "host_record_submit_ms": 0.6578,
+              "host_wait_ms": 7.8916
+            },
+            {
+              "gpu": 1,
+              "chunks": 15,
+              "items": 15728640,
+              "finish_ms": 8.9388,
+              "host_record_submit_ms": 0.2853,
+              "host_wait_ms": 8.4988
+            }
+          ]
+        },
+        {
+          "strategy": "dynamic_greedy",
+          "wall_ms_median": 9.7604,
+          "wall_ms_all": [
+            9.7436,
+            9.7604,
+            9.7742
+          ],
+          "speedup_vs_single0": 1.16845,
+          "model_predicted_ms": 8.9016,
+          "verified": true,
+          "verification": "checksum 0xaada0003 vs ref 0xaada0003",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 48,
+              "items": 50331648,
+              "finish_ms": 8.5033,
+              "host_record_submit_ms": 1.1899,
+              "host_wait_ms": 7.1963
+            },
+            {
+              "gpu": 1,
+              "chunks": 16,
+              "items": 16777216,
+              "finish_ms": 9.6113,
+              "host_record_submit_ms": 0.6045,
+              "host_wait_ms": 8.8271
+            }
+          ]
+        },
+        {
+          "strategy": "dynamic_guarded",
+          "wall_ms_median": 9.6747,
+          "wall_ms_all": [
+            9.6118,
+            9.6747,
+            10.2533
+          ],
+          "speedup_vs_single0": 1.1788,
+          "model_predicted_ms": 9.4392,
+          "verified": true,
+          "verification": "checksum 0xaada0003 vs ref 0xaada0003",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 47,
+              "items": 49283072,
+              "finish_ms": 8.8835,
+              "host_record_submit_ms": 1.6013,
+              "host_wait_ms": 7.1575
+            },
+            {
+              "gpu": 1,
+              "chunks": 17,
+              "items": 17825792,
+              "finish_ms": 10.1049,
+              "host_record_submit_ms": 0.6091,
+              "host_wait_ms": 9.3315
+            }
+          ]
+        },
+        {
+          "strategy": "bandwidth_aware",
+          "wall_ms_median": 9.1111,
+          "wall_ms_all": [
+            9.0624,
+            9.1111,
+            9.1271
+          ],
+          "speedup_vs_single0": 1.25171,
+          "model_predicted_ms": 8.364,
+          "verified": true,
+          "verification": "checksum 0xaada0003 vs ref 0xaada0003",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 49,
+              "items": 51380224,
+              "finish_ms": 8.6901,
+              "host_record_submit_ms": 1.3291,
+              "host_wait_ms": 7.2391
+            },
+            {
+              "gpu": 1,
+              "chunks": 15,
+              "items": 15728640,
+              "finish_ms": 8.972,
+              "host_record_submit_ms": 0.5865,
+              "host_wait_ms": 8.2249
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "host_hash_i64",
+      "items": 33554432,
+      "iters": 64,
+      "in_bytes_per_item": 4,
+      "out_bytes_per_item": 4,
+      "chunk_items": 524288,
+      "cost_model": [
+        {
+          "gpu": 0,
+          "kernel_items_per_s": 2.5052e+10,
+          "h2d_GBps": 39.1716,
+          "d2h_GBps": 37.9418,
+          "per_item_cost_ns": 0.129848
+        },
+        {
+          "gpu": 1,
+          "kernel_items_per_s": 7.40436e+09,
+          "h2d_GBps": 0.79591,
+          "d2h_GBps": 0.844817,
+          "per_item_cost_ns": 7.99499
+        }
+      ],
+      "bandwidth_aware_reason": "secondary GPUs give < 3% predicted gain: primary only (4.86 ms)",
+      "runs": [
+        {
+          "strategy": "single0",
+          "wall_ms_median": 8.9452,
+          "wall_ms_all": [
+            8.4605,
+            8.9452,
+            9.7413
+          ],
+          "speedup_vs_single0": 1,
+          "model_predicted_ms": 4.8631,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 64,
+              "items": 33554432,
+              "finish_ms": 8.3086,
+              "host_record_submit_ms": 3.3244,
+              "host_wait_ms": 4.8692
+            },
+            {
+              "gpu": 1,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            }
+          ]
+        },
+        {
+          "strategy": "single1",
+          "wall_ms_median": 217.327,
+          "wall_ms_all": [
+            216.902,
+            217.327,
+            217.461
+          ],
+          "speedup_vs_single0": 0.04116,
+          "model_predicted_ms": 273.846,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            },
+            {
+              "gpu": 1,
+              "chunks": 64,
+              "items": 33554432,
+              "finish_ms": 217.084,
+              "host_record_submit_ms": 6.0082,
+              "host_wait_ms": 210.977
+            }
+          ]
+        },
+        {
+          "strategy": "equal",
+          "wall_ms_median": 110.413,
+          "wall_ms_all": [
+            110.224,
+            110.413,
+            110.502
+          ],
+          "speedup_vs_single0": 0.0810155,
+          "model_predicted_ms": 139.712,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 32,
+              "items": 16777216,
+              "finish_ms": 4.1839,
+              "host_record_submit_ms": 1.602,
+              "host_wait_ms": 2.4578
+            },
+            {
+              "gpu": 1,
+              "chunks": 32,
+              "items": 16777216,
+              "finish_ms": 110.069,
+              "host_record_submit_ms": 3.343,
+              "host_wait_ms": 106.551
+            }
+          ]
+        },
+        {
+          "strategy": "proportional",
+          "wall_ms_median": 53.657,
+          "wall_ms_all": [
+            53.569,
+            53.657,
+            53.6749
+          ],
+          "speedup_vs_single0": 0.166711,
+          "model_predicted_ms": 68.4534,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 49,
+              "items": 25690112,
+              "finish_ms": 6.6287,
+              "host_record_submit_ms": 2.9439,
+              "host_wait_ms": 3.5599
+            },
+            {
+              "gpu": 1,
+              "chunks": 15,
+              "items": 7864320,
+              "finish_ms": 53.4512,
+              "host_record_submit_ms": 1.7232,
+              "host_wait_ms": 51.5579
+            }
+          ]
+        },
+        {
+          "strategy": "dynamic_greedy",
+          "wall_ms_median": 16.8673,
+          "wall_ms_all": [
+            16.8283,
+            16.8673,
+            16.9468
+          ],
+          "speedup_vs_single0": 0.530328,
+          "model_predicted_ms": 22.3449,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 60,
+              "items": 31457280,
+              "finish_ms": 7.8252,
+              "host_record_submit_ms": 3.1442,
+              "host_wait_ms": 4.5562
+            },
+            {
+              "gpu": 1,
+              "chunks": 4,
+              "items": 2097152,
+              "finish_ms": 16.72,
+              "host_record_submit_ms": 0.5378,
+              "host_wait_ms": 16.0084
+            }
+          ]
+        },
+        {
+          "strategy": "dynamic_guarded",
+          "wall_ms_median": 16.9573,
+          "wall_ms_all": [
+            16.8723,
+            16.9573,
+            16.9737
+          ],
+          "speedup_vs_single0": 0.527513,
+          "model_predicted_ms": 22.3449,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 60,
+              "items": 31457280,
+              "finish_ms": 8.4572,
+              "host_record_submit_ms": 3.813,
+              "host_wait_ms": 4.3879
+            },
+            {
+              "gpu": 1,
+              "chunks": 4,
+              "items": 2097152,
+              "finish_ms": 16.8332,
+              "host_record_submit_ms": 0.6626,
+              "host_wait_ms": 15.9869
+            }
+          ]
+        },
+        {
+          "strategy": "bandwidth_aware",
+          "wall_ms_median": 8.6883,
+          "wall_ms_all": [
+            8.5404,
+            8.6883,
+            8.93
+          ],
+          "speedup_vs_single0": 1.02957,
+          "model_predicted_ms": 4.8631,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 64,
+              "items": 33554432,
+              "finish_ms": 8.3874,
+              "host_record_submit_ms": 3.2965,
+              "host_wait_ms": 4.9706
+            },
+            {
+              "gpu": 1,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "host_hash_i1024",
+      "items": 33554432,
+      "iters": 1024,
+      "in_bytes_per_item": 4,
+      "out_bytes_per_item": 4,
+      "chunk_items": 524288,
+      "cost_model": [
+        {
+          "gpu": 0,
+          "kernel_items_per_s": 1.67363e+09,
+          "h2d_GBps": 39.1716,
+          "d2h_GBps": 37.9418,
+          "per_item_cost_ns": 0.597504
+        },
+        {
+          "gpu": 1,
+          "kernel_items_per_s": 4.95516e+08,
+          "h2d_GBps": 0.79591,
+          "d2h_GBps": 0.844817,
+          "per_item_cost_ns": 7.99499
+        }
+      ],
+      "bandwidth_aware_reason": "secondary GPUs give < 3% predicted gain: primary only (20.56 ms)",
+      "runs": [
+        {
+          "strategy": "single0",
+          "wall_ms_median": 22.4225,
+          "wall_ms_all": [
+            22.4169,
+            22.4225,
+            22.6219
+          ],
+          "speedup_vs_single0": 1,
+          "model_predicted_ms": 20.555,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 64,
+              "items": 33554432,
+              "finish_ms": 22.2781,
+              "host_record_submit_ms": 3.4385,
+              "host_wait_ms": 18.7189
+            },
+            {
+              "gpu": 1,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            }
+          ]
+        },
+        {
+          "strategy": "single1",
+          "wall_ms_median": 221.962,
+          "wall_ms_all": [
+            221.9,
+            221.962,
+            222.354
+          ],
+          "speedup_vs_single0": 0.101019,
+          "model_predicted_ms": 273.846,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            },
+            {
+              "gpu": 1,
+              "chunks": 64,
+              "items": 33554432,
+              "finish_ms": 221.656,
+              "host_record_submit_ms": 5.7625,
+              "host_wait_ms": 215.712
+            }
+          ]
+        },
+        {
+          "strategy": "equal",
+          "wall_ms_median": 113.036,
+          "wall_ms_all": [
+            112.276,
+            113.036,
+            113.177
+          ],
+          "speedup_vs_single0": 0.198366,
+          "model_predicted_ms": 139.712,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 32,
+              "items": 16777216,
+              "finish_ms": 11.2447,
+              "host_record_submit_ms": 2.1167,
+              "host_wait_ms": 8.9994
+            },
+            {
+              "gpu": 1,
+              "chunks": 32,
+              "items": 16777216,
+              "finish_ms": 111.983,
+              "host_record_submit_ms": 3.1506,
+              "host_wait_ms": 108.647
+            }
+          ]
+        },
+        {
+          "strategy": "proportional",
+          "wall_ms_median": 55.5577,
+          "wall_ms_all": [
+            55.3781,
+            55.5577,
+            55.6313
+          ],
+          "speedup_vs_single0": 0.403589,
+          "model_predicted_ms": 68.4534,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 49,
+              "items": 25690112,
+              "finish_ms": 16.8399,
+              "host_record_submit_ms": 2.7981,
+              "host_wait_ms": 13.9229
+            },
+            {
+              "gpu": 1,
+              "chunks": 15,
+              "items": 7864320,
+              "finish_ms": 55.4771,
+              "host_record_submit_ms": 1.5425,
+              "host_wait_ms": 53.7679
+            }
+          ]
+        },
+        {
+          "strategy": "dynamic_greedy",
+          "wall_ms_median": 28.5358,
+          "wall_ms_all": [
+            28.346,
+            28.5358,
+            28.551
+          ],
+          "speedup_vs_single0": 0.785767,
+          "model_predicted_ms": 34.9199,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 57,
+              "items": 29884416,
+              "finish_ms": 19.6147,
+              "host_record_submit_ms": 3.1479,
+              "host_wait_ms": 16.3516
+            },
+            {
+              "gpu": 1,
+              "chunks": 7,
+              "items": 3670016,
+              "finish_ms": 28.1991,
+              "host_record_submit_ms": 0.668,
+              "host_wait_ms": 27.3625
+            }
+          ]
+        },
+        {
+          "strategy": "dynamic_guarded",
+          "wall_ms_median": 24.8561,
+          "wall_ms_all": [
+            24.8058,
+            24.8561,
+            25.3014
+          ],
+          "speedup_vs_single0": 0.902092,
+          "model_predicted_ms": 30.7283,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 58,
+              "items": 30408704,
+              "finish_ms": 19.4727,
+              "host_record_submit_ms": 2.8099,
+              "host_wait_ms": 16.5069
+            },
+            {
+              "gpu": 1,
+              "chunks": 6,
+              "items": 3145728,
+              "finish_ms": 25.0875,
+              "host_record_submit_ms": 0.6575,
+              "host_wait_ms": 24.2135
+            }
+          ]
+        },
+        {
+          "strategy": "bandwidth_aware",
+          "wall_ms_median": 22.3852,
+          "wall_ms_all": [
+            22.3082,
+            22.3852,
+            22.4019
+          ],
+          "speedup_vs_single0": 1.00167,
+          "model_predicted_ms": 20.555,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 64,
+              "items": 33554432,
+              "finish_ms": 22.2368,
+              "host_record_submit_ms": 3.618,
+              "host_wait_ms": 18.4974
+            },
+            {
+              "gpu": 1,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "host_hash_i8192",
+      "items": 8388608,
+      "iters": 8192,
+      "in_bytes_per_item": 4,
+      "out_bytes_per_item": 4,
+      "chunk_items": 262144,
+      "cost_model": [
+        {
+          "gpu": 0,
+          "kernel_items_per_s": 2.06542e+08,
+          "h2d_GBps": 39.1716,
+          "d2h_GBps": 37.9418,
+          "per_item_cost_ns": 4.84163
+        },
+        {
+          "gpu": 1,
+          "kernel_items_per_s": 5.87795e+07,
+          "h2d_GBps": 0.79591,
+          "d2h_GBps": 0.844817,
+          "per_item_cost_ns": 17.0127
+        }
+      ],
+      "bandwidth_aware_reason": "2 GPUs, predicted 34.64 ms vs 41.07 ms single (1.19x)",
+      "runs": [
+        {
+          "strategy": "single0",
+          "wall_ms_median": 44.7489,
+          "wall_ms_all": [
+            43.5588,
+            44.7489,
+            45.763
+          ],
+          "speedup_vs_single0": 1,
+          "model_predicted_ms": 41.0662,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 32,
+              "items": 8388608,
+              "finish_ms": 45.6058,
+              "host_record_submit_ms": 2.1908,
+              "host_wait_ms": 43.299
+            },
+            {
+              "gpu": 1,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            }
+          ]
+        },
+        {
+          "strategy": "single1",
+          "wall_ms_median": 156.161,
+          "wall_ms_all": [
+            154.633,
+            156.161,
+            185.872
+          ],
+          "speedup_vs_single0": 0.286556,
+          "model_predicted_ms": 145.733,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            },
+            {
+              "gpu": 1,
+              "chunks": 32,
+              "items": 8388608,
+              "finish_ms": 155.968,
+              "host_record_submit_ms": 3.2249,
+              "host_wait_ms": 152.616
+            }
+          ]
+        },
+        {
+          "strategy": "equal",
+          "wall_ms_median": 98.0098,
+          "wall_ms_all": [
+            73.7112,
+            98.0098,
+            105.007
+          ],
+          "speedup_vs_single0": 0.456576,
+          "model_predicted_ms": 74.3762,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 16,
+              "items": 4194304,
+              "finish_ms": 21.4516,
+              "host_record_submit_ms": 1.537,
+              "host_wait_ms": 19.7942
+            },
+            {
+              "gpu": 1,
+              "chunks": 16,
+              "items": 4194304,
+              "finish_ms": 73.5579,
+              "host_record_submit_ms": 1.7272,
+              "host_wait_ms": 71.6696
+            }
+          ]
+        },
+        {
+          "strategy": "proportional",
+          "wall_ms_median": 47.6964,
+          "wall_ms_all": [
+            47.6057,
+            47.6964,
+            48.3212
+          ],
+          "speedup_vs_single0": 0.938203,
+          "model_predicted_ms": 34.2381,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 25,
+              "items": 6553600,
+              "finish_ms": 33.3708,
+              "host_record_submit_ms": 1.9095,
+              "host_wait_ms": 31.342
+            },
+            {
+              "gpu": 1,
+              "chunks": 7,
+              "items": 1835008,
+              "finish_ms": 47.4531,
+              "host_record_submit_ms": 0.6929,
+              "host_wait_ms": 46.6019
+            }
+          ]
+        },
+        {
+          "strategy": "dynamic_greedy",
+          "wall_ms_median": 42.8007,
+          "wall_ms_all": [
+            41.0641,
+            42.8007,
+            47.849
+          ],
+          "speedup_vs_single0": 1.04552,
+          "model_predicted_ms": 38.6978,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 24,
+              "items": 6291456,
+              "finish_ms": 31.5965,
+              "host_record_submit_ms": 1.7972,
+              "host_wait_ms": 29.6878
+            },
+            {
+              "gpu": 1,
+              "chunks": 8,
+              "items": 2097152,
+              "finish_ms": 40.836,
+              "host_record_submit_ms": 0.8897,
+              "host_wait_ms": 39.7836
+            }
+          ]
+        },
+        {
+          "strategy": "dynamic_guarded",
+          "wall_ms_median": 40.9755,
+          "wall_ms_all": [
+            38.8497,
+            40.9755,
+            47.6626
+          ],
+          "speedup_vs_single0": 1.09209,
+          "model_predicted_ms": 34.2381,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 25,
+              "items": 6553600,
+              "finish_ms": 34.6101,
+              "host_record_submit_ms": 2.2894,
+              "host_wait_ms": 32.184
+            },
+            {
+              "gpu": 1,
+              "chunks": 7,
+              "items": 1835008,
+              "finish_ms": 40.8139,
+              "host_record_submit_ms": 0.8911,
+              "host_wait_ms": 39.7375
+            }
+          ]
+        },
+        {
+          "strategy": "bandwidth_aware",
+          "wall_ms_median": 47.8864,
+          "wall_ms_all": [
+            41.0225,
+            47.8864,
+            48.4056
+          ],
+          "speedup_vs_single0": 0.93448,
+          "model_predicted_ms": 34.2381,
+          "verified": true,
+          "verification": "1M random samples: 0 mismatches, unwritten chunks 0",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 25,
+              "items": 6553600,
+              "finish_ms": 33.4484,
+              "host_record_submit_ms": 1.5968,
+              "host_wait_ms": 31.7235
+            },
+            {
+              "gpu": 1,
+              "chunks": 7,
+              "items": 1835008,
+              "finish_ms": 47.7189,
+              "host_record_submit_ms": 0.7186,
+              "host_wait_ms": 46.8242
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "host_axpy",
+      "items": 67108864,
+      "iters": 0,
+      "in_bytes_per_item": 8,
+      "out_bytes_per_item": 4,
+      "chunk_items": 1048576,
+      "cost_model": [
+        {
+          "gpu": 0,
+          "kernel_items_per_s": 2.57004e+11,
+          "h2d_GBps": 39.1716,
+          "d2h_GBps": 37.9418,
+          "per_item_cost_ns": 0.20423
+        },
+        {
+          "gpu": 1,
+          "kernel_items_per_s": 2.60581e+10,
+          "h2d_GBps": 0.79591,
+          "d2h_GBps": 0.844817,
+          "per_item_cost_ns": 12.1116
+        }
+      ],
+      "bandwidth_aware_reason": "secondary GPUs give < 3% predicted gain: primary only (14.43 ms)",
+      "runs": [
+        {
+          "strategy": "single0",
+          "wall_ms_median": 19.2693,
+          "wall_ms_all": [
+            18.8929,
+            19.2693,
+            19.4262
+          ],
+          "speedup_vs_single0": 1,
+          "model_predicted_ms": 14.4276,
+          "verified": true,
+          "verification": "full check: 0 mismatches",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 64,
+              "items": 67108864,
+              "finish_ms": 19.2756,
+              "host_record_submit_ms": 4.5411,
+              "host_wait_ms": 14.6261
+            },
+            {
+              "gpu": 1,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            }
+          ]
+        },
+        {
+          "strategy": "single1",
+          "wall_ms_median": 679.56,
+          "wall_ms_all": [
+            679.529,
+            679.56,
+            679.571
+          ],
+          "speedup_vs_single0": 0.0283555,
+          "model_predicted_ms": 828.764,
+          "verified": true,
+          "verification": "full check: 0 mismatches",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            },
+            {
+              "gpu": 1,
+              "chunks": 64,
+              "items": 67108864,
+              "finish_ms": 679.154,
+              "host_record_submit_ms": 8.12,
+              "host_wait_ms": 670.937
+            }
+          ]
+        },
+        {
+          "strategy": "equal",
+          "wall_ms_median": 342.533,
+          "wall_ms_all": [
+            342.408,
+            342.533,
+            342.559
+          ],
+          "speedup_vs_single0": 0.0562554,
+          "model_predicted_ms": 422.365,
+          "verified": true,
+          "verification": "full check: 0 mismatches",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 32,
+              "items": 33554432,
+              "finish_ms": 9.7642,
+              "host_record_submit_ms": 1.6198,
+              "host_wait_ms": 8.0287
+            },
+            {
+              "gpu": 1,
+              "chunks": 32,
+              "items": 33554432,
+              "finish_ms": 342.353,
+              "host_record_submit_ms": 4.0775,
+              "host_wait_ms": 338.104
+            }
+          ]
+        },
+        {
+          "strategy": "proportional",
+          "wall_ms_median": 68.7526,
+          "wall_ms_all": [
+            68.7382,
+            68.7526,
+            69.0175
+          ],
+          "speedup_vs_single0": 0.28027,
+          "model_predicted_ms": 92.1652,
+          "verified": true,
+          "verification": "full check: 0 mismatches",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 58,
+              "items": 60817408,
+              "finish_ms": 19.2637,
+              "host_record_submit_ms": 4.7156,
+              "host_wait_ms": 14.4173
+            },
+            {
+              "gpu": 1,
+              "chunks": 6,
+              "items": 6291456,
+              "finish_ms": 68.7724,
+              "host_record_submit_ms": 1.06,
+              "host_wait_ms": 67.5384
+            }
+          ]
+        },
+        {
+          "strategy": "dynamic_greedy",
+          "wall_ms_median": 47.7115,
+          "wall_ms_all": [
+            47.709,
+            47.7115,
+            47.7146
+          ],
+          "speedup_vs_single0": 0.403871,
+          "model_predicted_ms": 66.7652,
+          "verified": true,
+          "verification": "full check: 0 mismatches",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 60,
+              "items": 62914560,
+              "finish_ms": 18.2596,
+              "host_record_submit_ms": 2.9561,
+              "host_wait_ms": 15.2008
+            },
+            {
+              "gpu": 1,
+              "chunks": 4,
+              "items": 4194304,
+              "finish_ms": 47.502,
+              "host_record_submit_ms": 0.5294,
+              "host_wait_ms": 46.8274
+            }
+          ]
+        },
+        {
+          "strategy": "dynamic_guarded",
+          "wall_ms_median": 47.6927,
+          "wall_ms_all": [
+            47.6904,
+            47.6927,
+            47.7255
+          ],
+          "speedup_vs_single0": 0.40403,
+          "model_predicted_ms": 66.7652,
+          "verified": true,
+          "verification": "full check: 0 mismatches",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 60,
+              "items": 62914560,
+              "finish_ms": 18.3207,
+              "host_record_submit_ms": 2.9536,
+              "host_wait_ms": 15.257
+            },
+            {
+              "gpu": 1,
+              "chunks": 4,
+              "items": 4194304,
+              "finish_ms": 47.4896,
+              "host_record_submit_ms": 0.6278,
+              "host_wait_ms": 46.7225
+            }
+          ]
+        },
+        {
+          "strategy": "bandwidth_aware",
+          "wall_ms_median": 19.2273,
+          "wall_ms_all": [
+            18.7145,
+            19.2273,
+            19.3199
+          ],
+          "speedup_vs_single0": 1.00218,
+          "model_predicted_ms": 14.4276,
+          "verified": true,
+          "verification": "full check: 0 mismatches",
+          "per_gpu": [
+            {
+              "gpu": 0,
+              "chunks": 64,
+              "items": 67108864,
+              "finish_ms": 18.5747,
+              "host_record_submit_ms": 2.9991,
+              "host_wait_ms": 15.4734
+            },
+            {
+              "gpu": 1,
+              "chunks": 0,
+              "items": 0,
+              "finish_ms": 0,
+              "host_record_submit_ms": 0,
+              "host_wait_ms": 0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "dag": [
+    {
+      "name": "dag_full",
+      "chunks": 32,
+      "items_per_chunk": 2097152,
+      "dependency_bytes": 8388608,
+      "iters": 256,
+      "cpu_reference": 3909801374,
+      "runs": [
+        {
+          "strategy": "single0",
+          "wall_ms_median": 22.7185,
+          "speedup_vs_single0": 1,
+          "chunks_gpu0": 32,
+          "chunks_gpu1": 0,
+          "crossings": 0,
+          "transfer_phase_ms": 0.206,
+          "model_ms": 20.3141,
+          "verified": true
+        },
+        {
+          "strategy": "interleaved",
+          "wall_ms_median": 378.807,
+          "speedup_vs_single0": 0.0599739,
+          "chunks_gpu0": 16,
+          "chunks_gpu1": 16,
+          "crossings": 32,
+          "transfer_phase_ms": 340.436,
+          "model_ms": 386.843,
+          "verified": true
+        },
+        {
+          "strategy": "contiguous_proportional",
+          "wall_ms_median": 40.6937,
+          "speedup_vs_single0": 0.558281,
+          "chunks_gpu0": 27,
+          "chunks_gpu1": 5,
+          "crossings": 2,
+          "transfer_phase_ms": 21.2548,
+          "model_ms": 38.2316,
+          "verified": true
+        },
+        {
+          "strategy": "dependency_aware",
+          "wall_ms_median": 22.7798,
+          "speedup_vs_single0": 0.997309,
+          "chunks_gpu0": 32,
+          "chunks_gpu1": 0,
+          "crossings": 0,
+          "transfer_phase_ms": 0.2021,
+          "model_ms": 20.3141,
+          "verified": true
+        }
+      ]
+    },
+    {
+      "name": "dag_halo",
+      "chunks": 32,
+      "items_per_chunk": 2097152,
+      "dependency_bytes": 65536,
+      "iters": 256,
+      "cpu_reference": 3006425737,
+      "runs": [
+        {
+          "strategy": "single0",
+          "wall_ms_median": 22.4123,
+          "speedup_vs_single0": 1,
+          "chunks_gpu0": 32,
+          "chunks_gpu1": 0,
+          "crossings": 0,
+          "transfer_phase_ms": 0.174,
+          "model_ms": 20.3141,
+          "verified": true
+        },
+        {
+          "strategy": "interleaved",
+          "wall_ms_median": 42.2061,
+          "speedup_vs_single0": 0.53102,
+          "chunks_gpu0": 16,
+          "chunks_gpu1": 16,
+          "crossings": 32,
+          "transfer_phase_ms": 4.983,
+          "model_ms": 57.6313,
+          "verified": true
+        },
+        {
+          "strategy": "contiguous_proportional",
+          "wall_ms_median": 19.847,
+          "speedup_vs_single0": 1.12925,
+          "chunks_gpu0": 27,
+          "chunks_gpu1": 5,
+          "crossings": 2,
+          "transfer_phase_ms": 0.6668,
+          "model_ms": 17.6558,
+          "verified": true
+        },
+        {
+          "strategy": "dependency_aware",
+          "wall_ms_median": 19.8391,
+          "speedup_vs_single0": 1.1297,
+          "chunks_gpu0": 27,
+          "chunks_gpu1": 5,
+          "crossings": 2,
+          "transfer_phase_ms": 0.7585,
+          "model_ms": 17.6558,
+          "verified": true
+        }
+      ]
+    }
+  ]
+}

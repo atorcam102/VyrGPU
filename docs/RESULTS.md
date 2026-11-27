@@ -97,9 +97,31 @@ Observations:
   than the contended 5070 Ti alone. Adaptive scheduling also helps when the
   primary GPU is shared.
 
-*Run v2 (adaptive chunking, pipeline fill model, halo DAG) is queued in
-`run_all_when_idle.py`. Results will be added here and to
-`compute_aggregation.json`.*
+### Clean run v2 (`compute_aggregation.json`, `run_all.log` excerpt)
+
+Settings: GPUs idle (guard passed), adaptive chunk size (about 64 chunks),
+pipeline fill/drain in the model, warm-up before every timed run, median of
+3 runs. Every run was verified.
+
+| workload | 5070 Ti alone | 2060 alone | best two-GPU strategy | speed-up | model |
+|---|---|---|---|---|---|
+| resident_hash | 11.40 ms | 37.20 ms | proportional 9.07 ms (77/23 split) | **1.26×** | 1.28× |
+| host_hash_i64 | 8.95 ms | 217 ms | bandwidth-aware: GPU0 only | 1.03× (noise) | 1.00× |
+| host_hash_i1024 | 22.42 ms | 222 ms | bandwidth-aware: GPU0 only | 1.00× | 1.00× |
+| host_hash_i8192 | 44.75 ms | 156 ms | guarded dynamic 40.98 ms (78/22) | **1.09×** | 1.19× |
+| host_axpy | 19.27 ms | 680 ms | bandwidth-aware: GPU0 only | 1.00× | 1.00× |
+| dag_full (8 MiB dependency) | 22.72 ms | — | dependency-aware: GPU0 only | 1.00× | — |
+| dag_halo (64 KiB dependency) | 22.41 ms | — | dependency-aware 19.84 ms (27/5 chunks, 2 crossings) | **1.13×** | 1.27× |
+
+Conclusions from v2:
+* Two GPUs win when the data stays where it is computed: resident work,
+  compute-heavy chunks, small halos.
+* Transfer-bound work never wins over x1. The bandwidth-aware scheduler
+  detects this and leaves the 2060 out. Naive splits (equal, proportional)
+  are 2–35× slower there.
+* The model overestimates gains where host transfers mix with compute
+  (i8192: predicted 1.19×, measured 1.09×). Contention on the shared
+  host-memory path is not modelled yet.
 
 ## 4. Transparent virtual GPU (`layer/`, `tests/run_layer_bench.py`)
 
@@ -115,7 +137,37 @@ capture of frame 201 (`layer_correctness_smoke.json`):
 | VyrGPU broadcast | VyrGPU Virtual Graphics Adapter | both execute all | 22b42c91625f54d0 | 0.55 |
 
 \* Light frames, measured while a game was running on GPU0: indicative only.
-GPU-bound frame timings are queued (`layer_afr.json`, `layer_afr_heavy.json`).
+
+**Clean runs, GPUs idle.**
+
+Light frames (`layer_overhead.json`, load 0, 600 frames): native 0.086 ms,
+VyrGPU primary 0.180 ms. That is **0.094 ms/frame of virtualization
+overhead** (mirrored recording + translation + upload sync), MEASURED. With
+frames this light any frame on the 2060 is bound by the 4.6 ms copy over x1,
+so AFR loses: "0,1" runs at 2.33 ms/frame. `layer_afr.json` and
+`layer_afr_heavy.json` (loads 4 000 and 16 000) were still under 0.3 ms on
+the 5070 Ti and show the same thing.
+
+GPU-bound frames (`layer_afr_gpubound_long.json`, load 600 000, 400 frames,
+about 9 ms per frame on the 5070 Ti):
+
+| configuration | frames GPU0 / GPU1 | fps | vs native |
+|---|---|---|---|
+| native RTX 5070 Ti | — | 112.1 | 1.000× |
+| VyrGPU primary | 400 / 0 | 109.7 | 0.979× (virtualization overhead) |
+| VyrGPU AFR 3:1 | 300 / 100 | 121.1 | 1.080× |
+| **VyrGPU AFR 4:1** | 320 / 80 | **127.8** | **1.140×** |
+| VyrGPU AFR 5:1 | 334 / 66 | 118.4 | 1.056× |
+| VyrGPU broadcast | both execute all | 36.7 | 0.327× |
+
+The first run with 120 frames (`layer_afr_gpubound.json`) gave 120.1 vs
+107.6 fps for AFR 4:1 (+11.6%) and 30.4 fps with every frame on the 2060
+(32.9 ms per frame, copy included). Images were identical to native in every
+configuration. **An unmodified D3D12 application ran 14.0% faster with the
+RTX 2060 added than on the RTX 5070 Ti alone.** The ideal weighted-AFR gain
+from the measured per-GPU frame times is 1 + 8.9/32.9 ≈ 1.27×. The remaining
+gap is frame-pacing granularity (a fixed pattern instead of adaptive
+weighting) and the copy over the x1 link.
 
 * Frame 201 was executed **by the RTX 2060** and is pixel-identical to the
   native RTX 5070 Ti frame.
@@ -157,9 +209,38 @@ Generated after the clean re-run. Assumption: target-link bandwidth = measured
 x1 efficiency (81%) × theoretical bandwidth, capped at the chipset uplink
 (PCIe 4.0 x4 ≈ 6.7 GB/s payload) for chipset slots. **ESTIMATED** for x4/x8/x16.
 
-| link | cross-adapter GB/s | 1080p frame copy | 4K frame copy | tag |
+| link | tag | cross-adapter GB/s | 1080p frame copy | 4K frame copy |
 |---|---|---|---|---|
-| PCIe 3.0 x1 | 0.82 | 10.2 ms | 40.5 ms | MEASURED |
-| PCIe 3.0 x4 | 3.2 | 2.6 ms | 10.4 ms | ESTIMATED |
-| PCIe 3.0 x8 | 6.4 | 1.3 ms | 5.2 ms | ESTIMATED |
-| PCIe 3.0 x16 | 6.7 (chipset cap) / 12.8 (CPU slot) | 0.65–1.2 ms | 2.6–4.9 ms | ESTIMATED |
+| PCIe 3.0 x1 | MEASURED | 0.82 | 10.24 ms | 40.47 ms |
+| PCIe 3.0 x4 | ESTIMATED | 3.29 | 2.68 ms | 10.24 ms |
+| PCIe 3.0 x8 | ESTIMATED | 6.58 | 1.42 ms | 5.20 ms |
+| PCIe 3.0 x16 (chipset slot, uplink-capped) | ESTIMATED | 6.70 | 1.40 ms | 5.12 ms |
+| PCIe 4.0 x4 (the board's chipset slot) | ESTIMATED | 6.58 | 1.42 ms | 5.20 ms |
+
+Predicted speed-up of the bandwidth-aware schedule vs the 5070 Ti alone:
+
+| workload | x1 (model) | x1 measured | x4 | x8 | x16* | 4.0 x4 |
+|---|---|---|---|---|---|---|
+| resident_hash | 1.28× | 1.26× | 1.28× | 1.28× | 1.28× | 1.28× |
+| host_hash_i64 | 1.00× | 1.03× | 1.00× | 1.00× | 1.00× | 1.00× |
+| host_hash_i1024 | 1.00× | 1.00× | **1.19×** | 1.24× | 1.24× | 1.24× |
+| host_hash_i8192 | 1.19× | 1.09× | 1.26× | 1.27× | 1.27× | 1.27× |
+| host_axpy | 1.00× | 1.00× | 1.00× | 1.00× | 1.00× | 1.00× |
+
+\* Behind the chipset uplink, as on this board.
+
+Measured overheads:
+* virtualization: 0.094 ms/frame;
+* scheduling/submission: 61.4 µs per chunk;
+* cross-adapter synchronization latency: 160 µs (GPU1→GPU0) / 194 µs
+  (GPU0→GPU1).
+
+**Answer to "would a better PCIe link help?"** Yes, for specific workloads.
+* A x4 link (the board's PCIe 4.0 x4 slot gives about 6.6 GB/s) turns
+  medium-intensity host-fed compute from no gain into +19–24%.
+* It cuts the per-frame copy of a 2060-rendered 1080p frame from 10.2 ms
+  to about 1.4 ms, which matters at 1080p/4K.
+* It does **not** help resident or purely bandwidth-bound work: there, the
+  2060's compute (about 1/5 of the 5070 Ti) is the limit, not the link.
+* Above about 6.7 GB/s the chipset uplink caps every chipset slot. Going
+  further needs a CPU-attached slot (x8/x8 bifurcation).

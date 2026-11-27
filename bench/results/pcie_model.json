@@ -1,0 +1,310 @@
+{
+  "measured_link": {
+    "tag": "MEASURED",
+    "gen": 3,
+    "lanes": 1,
+    "theoretical_GBps": 0.984615,
+    "h2d_GBps": 0.79591,
+    "d2h_GBps": 0.844817,
+    "cross_adapter_GBps": 0.823011,
+    "efficiency_h2d": 0.808346,
+    "behind_chipset_switch": true,
+    "latency_h2d_us": 88.5,
+    "latency_cross_us": 159.9
+  },
+  "links": [
+    {
+      "link": "PCIe 3.0 x1",
+      "tag": "MEASURED",
+      "h2d_GBps": 0.79591,
+      "d2h_GBps": 0.844817,
+      "cross_adapter_GBps": 0.823011,
+      "frame_copy_1080p_ms": 10.238,
+      "frame_copy_4k_ms": 40.4724,
+      "page_in_1GiB_ms": 1349.07
+    },
+    {
+      "link": "PCIe 3.0 x4",
+      "tag": "ESTIMATED",
+      "h2d_GBps": 3.18364,
+      "d2h_GBps": 3.37927,
+      "cross_adapter_GBps": 3.29204,
+      "frame_copy_1080p_ms": 2.67943,
+      "frame_copy_4k_ms": 10.238,
+      "page_in_1GiB_ms": 337.269
+    },
+    {
+      "link": "PCIe 3.0 x8",
+      "tag": "ESTIMATED",
+      "h2d_GBps": 6.36728,
+      "d2h_GBps": 6.69538,
+      "cross_adapter_GBps": 6.58409,
+      "frame_copy_1080p_ms": 1.41966,
+      "frame_copy_4k_ms": 5.19896,
+      "page_in_1GiB_ms": 168.634
+    },
+    {
+      "link": "PCIe 3.0 x16",
+      "tag": "ESTIMATED",
+      "h2d_GBps": 6.69538,
+      "d2h_GBps": 6.69538,
+      "cross_adapter_GBps": 6.69538,
+      "frame_copy_1080p_ms": 1.39872,
+      "frame_copy_4k_ms": 5.11519,
+      "page_in_1GiB_ms": 160.37
+    },
+    {
+      "link": "PCIe 4.0 x4 (chipset slot)",
+      "tag": "ESTIMATED",
+      "h2d_GBps": 6.36728,
+      "d2h_GBps": 6.69538,
+      "cross_adapter_GBps": 6.58409,
+      "frame_copy_1080p_ms": 1.41966,
+      "frame_copy_4k_ms": 5.19896,
+      "page_in_1GiB_ms": 168.634
+    }
+  ],
+  "compute": [
+    {
+      "workload": "resident_hash",
+      "projections": [
+        {
+          "link": "PCIe 3.0 x1",
+          "tag": "MODEL_AT_MEASURED_LINK",
+          "predicted_speedup": 1.28418,
+          "share_gpu1": 0.227835
+        },
+        {
+          "link": "PCIe 3.0 x4",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1.28418,
+          "share_gpu1": 0.227835
+        },
+        {
+          "link": "PCIe 3.0 x8",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1.28418,
+          "share_gpu1": 0.227835
+        },
+        {
+          "link": "PCIe 3.0 x16",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1.28418,
+          "share_gpu1": 0.227835
+        },
+        {
+          "link": "PCIe 4.0 x4 (chipset slot)",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1.28418,
+          "share_gpu1": 0.227835
+        }
+      ],
+      "measured_best_speedup_x1": 1.25693
+    },
+    {
+      "workload": "host_hash_i64",
+      "projections": [
+        {
+          "link": "PCIe 3.0 x1",
+          "tag": "MODEL_AT_MEASURED_LINK",
+          "predicted_speedup": 1,
+          "share_gpu1": 0
+        },
+        {
+          "link": "PCIe 3.0 x4",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1,
+          "share_gpu1": 0
+        },
+        {
+          "link": "PCIe 3.0 x8",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1,
+          "share_gpu1": 0
+        },
+        {
+          "link": "PCIe 3.0 x16",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1,
+          "share_gpu1": 0
+        },
+        {
+          "link": "PCIe 4.0 x4 (chipset slot)",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1,
+          "share_gpu1": 0
+        }
+      ],
+      "measured_best_speedup_x1": 1.02957
+    },
+    {
+      "workload": "host_hash_i1024",
+      "projections": [
+        {
+          "link": "PCIe 3.0 x1",
+          "tag": "MODEL_AT_MEASURED_LINK",
+          "predicted_speedup": 1,
+          "share_gpu1": 0
+        },
+        {
+          "link": "PCIe 3.0 x4",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1.19442,
+          "share_gpu1": 0.228438
+        },
+        {
+          "link": "PCIe 3.0 x8",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1.24031,
+          "share_gpu1": 0.228438
+        },
+        {
+          "link": "PCIe 3.0 x16",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1.24152,
+          "share_gpu1": 0.228438
+        },
+        {
+          "link": "PCIe 4.0 x4 (chipset slot)",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1.24031,
+          "share_gpu1": 0.228438
+        }
+      ],
+      "measured_best_speedup_x1": 1.00167
+    },
+    {
+      "workload": "host_hash_i8192",
+      "projections": [
+        {
+          "link": "PCIe 3.0 x1",
+          "tag": "MODEL_AT_MEASURED_LINK",
+          "predicted_speedup": 1.18564,
+          "share_gpu1": 0.221541
+        },
+        {
+          "link": "PCIe 3.0 x4",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1.25518,
+          "share_gpu1": 0.221541
+        },
+        {
+          "link": "PCIe 3.0 x8",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1.26752,
+          "share_gpu1": 0.221541
+        },
+        {
+          "link": "PCIe 3.0 x16",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1.26783,
+          "share_gpu1": 0.221541
+        },
+        {
+          "link": "PCIe 4.0 x4 (chipset slot)",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1.26752,
+          "share_gpu1": 0.221541
+        }
+      ],
+      "measured_best_speedup_x1": 1.09209
+    },
+    {
+      "workload": "host_axpy",
+      "projections": [
+        {
+          "link": "PCIe 3.0 x1",
+          "tag": "MODEL_AT_MEASURED_LINK",
+          "predicted_speedup": 1,
+          "share_gpu1": 0
+        },
+        {
+          "link": "PCIe 3.0 x4",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1,
+          "share_gpu1": 0
+        },
+        {
+          "link": "PCIe 3.0 x8",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1,
+          "share_gpu1": 0
+        },
+        {
+          "link": "PCIe 3.0 x16",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1,
+          "share_gpu1": 0
+        },
+        {
+          "link": "PCIe 4.0 x4 (chipset slot)",
+          "tag": "ESTIMATED",
+          "predicted_speedup": 1,
+          "share_gpu1": 0
+        }
+      ],
+      "measured_best_speedup_x1": 1.00218
+    }
+  ],
+  "afr": {
+    "measured": {
+      "native_ms": 0.086,
+      "vyr_primary_ms": 0.21,
+      "vyr_all_on_gpu1_ms": 4.875,
+      "best_afr_ms": 0.952,
+      "best_afr_config": "vyr_afr_000001",
+      "speedup_best_afr_vs_native": 0.0903361
+    },
+    "projections": [
+      {
+        "link": "PCIe 3.0 x1",
+        "tag": "ESTIMATED",
+        "afr_fps_720p": 4967.03,
+        "afr_fps_1080p": 2209.26,
+        "afr_fps_4k": 552.577,
+        "afr_speedup_vs_gpu0_720p": 1.04308
+      },
+      {
+        "link": "PCIe 3.0 x4",
+        "tag": "ESTIMATED",
+        "afr_fps_720p": 5421.7,
+        "afr_fps_1080p": 2427.9,
+        "afr_fps_4k": 609.997,
+        "afr_speedup_vs_gpu0_720p": 1.13856
+      },
+      {
+        "link": "PCIe 3.0 x8",
+        "tag": "ESTIMATED",
+        "afr_fps_720p": 5808.22,
+        "afr_fps_1080p": 2629.08,
+        "afr_fps_4k": 665.668,
+        "afr_speedup_vs_gpu0_720p": 1.21973
+      },
+      {
+        "link": "PCIe 3.0 x16",
+        "tag": "ESTIMATED",
+        "afr_fps_720p": 5818.51,
+        "afr_fps_1080p": 2634.65,
+        "afr_fps_4k": 667.248,
+        "afr_speedup_vs_gpu0_720p": 1.22189
+      },
+      {
+        "link": "PCIe 4.0 x4 (chipset slot)",
+        "tag": "ESTIMATED",
+        "afr_fps_720p": 5808.22,
+        "afr_fps_1080p": 2629.08,
+        "afr_fps_4k": 665.668,
+        "afr_speedup_vs_gpu0_720p": 1.21973
+      }
+    ],
+    "assumptions": "Pixel-bound frames scale with pixel count; ideal AFR weighting (each GPU gets frames in proportion to its throughput); GPU1 per-frame cost = render + cross-adapter copy of the finished frame; GPU0 composite copy assumed free (on its copy path)."
+  },
+  "overheads": {
+    "virtualization_overhead_ms_per_frame": 0.094,
+    "virtualization_overhead_note": "MEASURED, light frame (CPU-bound): VyrGPU primary minus native. Cost of mirrored recording (each command is recorded on both physical lists) plus handle/address translation and upload-shadow sync.",
+    "broadcast_extra_ms_per_frame": 0.033,
+    "scheduler_overhead_us_per_chunk": 61.4437,
+    "sync_cost_cross_adapter_us": 159.9,
+    "sync_cost_note": "MEASURED: smallest cross-adapter transfer round trip (shared fences + 2 queue hops)."
+  }
+}

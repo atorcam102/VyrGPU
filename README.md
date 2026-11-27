@@ -52,12 +52,21 @@ which is why they do not run yet.
 | 5 | Both GPUs behind one logical device | ✅ | "VyrGPU Virtual Graphics Adapter" |
 | 6 | Unmodified external graphics application runs | ✅ | 5 Microsoft DirectX samples |
 | 7 | That application verifiably uses both GPUs | ✅ | ~50 % of frames rendered by each GPU |
-| 8 | Bottlenecks identified and quantified | ⏳ | waits for `pcie_model.json` (clean benchmark run in progress) |
-| 9 | Evidence that a better PCIe link would help | ⏳ | waits for `pcie_model.json` |
-| | **Total** | **7 / 9 = 77.8 %** | |
+| 8 | Bottlenecks identified and quantified | ✅ | `pcie_model.json`: virtualization 0.094 ms/frame, scheduling 61.4 µs/chunk, cross-GPU sync 160–194 µs, x1 link 0.82 GB/s |
+| 9 | Evidence that a better PCIe link would help | ✅ | `pcie_model.json` (ESTIMATED from measured data, not from a physical slot change): x4 turns host_hash_i1024 from 1.00× into 1.19×, AFR 720p from 1.04× into 1.14× |
+| | **Total** | **9 / 9 = 100.0 %** | |
 
-These figures measure API coverage and criteria. They do not measure how
-fast the result is: see [docs/RESULTS.md](docs/RESULTS.md) for performance.
+These figures measure API coverage and criteria, not speed.
+
+**Headline performance** (all MEASURED, RTX 5070 Ti + RTX 2060 on PCIe 3.0 x1; details in [docs/RESULTS.md](docs/RESULTS.md)):
+
+| test | RTX 5070 Ti alone | both GPUs through VyrGPU | gain |
+|---|---|---|---|
+| GPU-bound D3D12 rendering, unmodified app, AFR 4:1 | 112.1 fps | 127.8 fps | **+14.0 %** (images pixel-identical) |
+| Compute, data resident on the GPUs | 11.40 ms | 9.07 ms | **+25.7 %** |
+| Dependent stencil (64 KiB halo per chunk) | 22.41 ms | 19.84 ms | **+13.0 %** |
+| Transfer-bound compute over the x1 link | — | scheduler keeps it on the 5070 Ti | 0 % (2060 would make it slower) |
+| VRAM usable as one logical space | 15.62 GiB physical (13.75 GiB usable fully resident) | 18.50 GiB resident, verified | **+18.4 %** vs physical, **+34.5 %** vs usable |
 
 ## Build
 

@@ -41,9 +41,9 @@
     "WriteToSubresource"
   ],
   "feasibility_criteria": {
-    "met": 7,
+    "met": 9,
     "total": 9,
-    "percent": 77.8,
+    "percent": 100.0,
     "items": [
       {
         "criterion": "Simultaneous real operations on both GPUs",
@@ -75,11 +75,11 @@
       },
       {
         "criterion": "Bottlenecks identified and quantified",
-        "met": false
+        "met": true
       },
       {
         "criterion": "Evidence that a better PCIe link would help",
-        "met": false
+        "met": true
       }
     ]
   },

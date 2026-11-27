@@ -25,11 +25,11 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - 🟡 Replication API exists (`LogicalSpace::replicate`), not yet benchmarked
 - ⏳ Migration of hot pages, eviction policy driven by DXGI budget notifications
 
-## Phase 3 – Aggregated processing 🟡
+## Phase 3 – Aggregated processing ✅
 - ✅ Verifiable kernels and pipelined per-GPU executor (copy / compute / direct queues)
 - ✅ Strategies: single, equal, proportional, greedy dynamic, guarded dynamic, bandwidth-aware, dependency-aware
 - ✅ Measured: +19% for compute-bound resident work; scheduler correctly avoids the 2060 for transfer-bound work
-- ⏳ Run v2 (adaptive chunking, fill model, halo DAG) queued in `tests/run_all_when_idle.py`
+- ✅ Clean run v2 (adaptive chunking, fill model, halo DAG): resident 1.26×, compute-heavy 1.09×, halo DAG 1.13×
 - ⏳ Online cost re-estimation in the guarded queue (currently model-seeded)
 
 ## Phase 4 – Transparent virtual GPU 🟡 (strategic)
@@ -39,6 +39,8 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ✅ Mirrored D3D12 device: resources, descriptors, PSOs, fences, queues on both GPUs
 - ✅ AFR / broadcast / primary execution; cross-adapter frame compositing; parallel present queue
 - ✅ Unmodified D3D12 program rendered by both GPUs, pixel-identical to native
+- ✅ GPU-bound rendering faster than the RTX 5070 Ti alone: 127.8 vs 112.1 fps (+14.0%, AFR 4:1)
+- ⏳ Adaptive AFR weighting from measured per-GPU frame times (ideal for this pair ≈ 1.27×)
 - ✅ Proof with Microsoft's official DirectX-Graphics-Samples, unmodified: 5 HelloWorld samples (Agility SDK 1.618, delay-loaded d3d12) rendered alternately by both GPUs, identical frames in every mode
 - ⏳ Interfaces `ID3D12Device1..N`, `ID3D12GraphicsCommandList1..N` (needed by real engines)
 - ⏳ Deferred command stream: record once, replay only on the executing GPU (removes the duplicated CPU recording)
@@ -46,9 +48,9 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ⏳ Split-frame / per-pass distribution (non-AFR) using the scheduler's cost model
 - ❌ System-wide enumeration as a WDDM adapter: needs a render-only KMD + UMD and **Microsoft kernel driver signing** (test-signing would disable a Windows security mechanism; not allowed)
 
-## Phase 5 – Bottleneck evaluation 🟡
+## Phase 5 – Bottleneck evaluation ✅
 - ✅ `vyr_model`: link table, compute projections, AFR projections, overhead decomposition
-- ⏳ Final numbers after the idle re-run (`pcie_model.json`)
+- ✅ Final numbers from the idle re-run (`pcie_model.json`): x4 link would turn host-fed compute from 1.00× into 1.19–1.24×
 
 ## Hardware-dependent items
 - The 2060's x1 link (0.8 GB/s) bounds transfer-heavy work and frame compositing.
