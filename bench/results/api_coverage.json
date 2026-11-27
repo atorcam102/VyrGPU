@@ -1,0 +1,1161 @@
+{
+  "sdk": "10.0.26100.0",
+  "method": "Measures how much of the Direct3D 12 / DXGI API surface the VyrGPU layer",
+  "d3d12": {
+    "interfaces": 81,
+    "interfaces_wrapped": 16,
+    "methods": 277,
+    "implemented": 113,
+    "percent": 40.8
+  },
+  "d3d12_base_interfaces_v0": {
+    "methods": 121,
+    "implemented": 113,
+    "percent": 93.4
+  },
+  "dxgi": {
+    "interfaces": 43,
+    "interfaces_wrapped": 20,
+    "methods": 148,
+    "implemented": 75,
+    "percent": 50.7
+  },
+  "dxgi_factory_adapter_swapchain": {
+    "methods": 75,
+    "implemented": 75,
+    "percent": 100.0
+  },
+  "combined": {
+    "methods": 425,
+    "implemented": 188,
+    "percent": 44.2
+  },
+  "stubbed_methods": [
+    "CopyTileMappings",
+    "CreateReservedResource",
+    "CreateSharedHandle",
+    "OpenSharedHandle",
+    "OpenSharedHandleByName",
+    "ReadFromSubresource",
+    "UpdateTileMappings",
+    "WriteToSubresource"
+  ],
+  "feasibility_criteria": {
+    "met": 7,
+    "total": 9,
+    "percent": 77.8,
+    "items": [
+      {
+        "criterion": "Simultaneous real operations on both GPUs",
+        "met": true
+      },
+      {
+        "criterion": "More than 16 GB of aggregated physical VRAM used effectively (resident, verified)",
+        "met": true
+      },
+      {
+        "criterion": "Automatic management of distributed memory",
+        "met": true
+      },
+      {
+        "criterion": "Correct synchronisation between devices",
+        "met": true
+      },
+      {
+        "criterion": "Both GPUs abstracted behind one logical device",
+        "met": true
+      },
+      {
+        "criterion": "Unmodified external graphics application runs",
+        "met": true
+      },
+      {
+        "criterion": "That application verifiably uses both GPUs",
+        "met": true
+      },
+      {
+        "criterion": "Bottlenecks identified and quantified",
+        "met": false
+      },
+      {
+        "criterion": "Evidence that a better PCIe link would help",
+        "met": false
+      }
+    ]
+  },
+  "per_interface_d3d12": [
+    {
+      "interface": "ID3D12CommandAllocator",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12CommandList",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12CommandQueue",
+      "methods": 11,
+      "implemented": 9,
+      "missing": [
+        "UpdateTileMappings",
+        "CopyTileMappings"
+      ]
+    },
+    {
+      "interface": "ID3D12CommandSignature",
+      "methods": 0,
+      "implemented": 0,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12DSRDeviceFactory",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "CreateDSRDevice"
+      ]
+    },
+    {
+      "interface": "ID3D12DescriptorHeap",
+      "methods": 3,
+      "implemented": 3,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12Device",
+      "methods": 37,
+      "implemented": 33,
+      "missing": [
+        "CreateReservedResource",
+        "CreateSharedHandle",
+        "OpenSharedHandle",
+        "OpenSharedHandleByName"
+      ]
+    },
+    {
+      "interface": "ID3D12Device1",
+      "methods": 3,
+      "implemented": 0,
+      "missing": [
+        "CreatePipelineLibrary",
+        "SetEventOnMultipleFenceCompletion",
+        "SetResidencyPriority"
+      ]
+    },
+    {
+      "interface": "ID3D12Device10",
+      "methods": 3,
+      "implemented": 0,
+      "missing": [
+        "CreateCommittedResource3",
+        "CreatePlacedResource2",
+        "CreateReservedResource2"
+      ]
+    },
+    {
+      "interface": "ID3D12Device11",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "CreateSampler2"
+      ]
+    },
+    {
+      "interface": "ID3D12Device12",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetResourceAllocationInfo3"
+      ]
+    },
+    {
+      "interface": "ID3D12Device13",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "OpenExistingHeapFromAddress1"
+      ]
+    },
+    {
+      "interface": "ID3D12Device14",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "CreateRootSignatureFromSubobjectInLibrary"
+      ]
+    },
+    {
+      "interface": "ID3D12Device2",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "CreatePipelineState"
+      ]
+    },
+    {
+      "interface": "ID3D12Device3",
+      "methods": 3,
+      "implemented": 0,
+      "missing": [
+        "OpenExistingHeapFromAddress",
+        "OpenExistingHeapFromFileMapping",
+        "EnqueueMakeResident"
+      ]
+    },
+    {
+      "interface": "ID3D12Device4",
+      "methods": 6,
+      "implemented": 0,
+      "missing": [
+        "CreateCommandList1",
+        "CreateProtectedResourceSession",
+        "CreateCommittedResource1",
+        "CreateHeap1",
+        "CreateReservedResource1",
+        "GetResourceAllocationInfo1"
+      ]
+    },
+    {
+      "interface": "ID3D12Device5",
+      "methods": 8,
+      "implemented": 0,
+      "missing": [
+        "CreateLifetimeTracker",
+        "RemoveDevice",
+        "EnumerateMetaCommands",
+        "EnumerateMetaCommandParameters",
+        "CreateMetaCommand",
+        "CreateStateObject",
+        "GetRaytracingAccelerationStructurePrebuildInfo",
+        "CheckDriverMatchingIdentifier"
+      ]
+    },
+    {
+      "interface": "ID3D12Device6",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "SetBackgroundProcessingMode"
+      ]
+    },
+    {
+      "interface": "ID3D12Device7",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "AddToStateObject",
+        "CreateProtectedResourceSession1"
+      ]
+    },
+    {
+      "interface": "ID3D12Device8",
+      "methods": 5,
+      "implemented": 0,
+      "missing": [
+        "GetResourceAllocationInfo2",
+        "CreateCommittedResource2",
+        "CreatePlacedResource1",
+        "CreateSamplerFeedbackUnorderedAccessView",
+        "GetCopyableFootprints1"
+      ]
+    },
+    {
+      "interface": "ID3D12Device9",
+      "methods": 3,
+      "implemented": 0,
+      "missing": [
+        "CreateShaderCacheSession",
+        "ShaderCacheControl",
+        "CreateCommandQueue1"
+      ]
+    },
+    {
+      "interface": "ID3D12DeviceChild",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12DeviceConfiguration",
+      "methods": 4,
+      "implemented": 0,
+      "missing": [
+        "GetDesc",
+        "GetEnabledExperimentalFeatures",
+        "SerializeVersionedRootSignature",
+        "CreateVersionedRootSignatureDeserializer"
+      ]
+    },
+    {
+      "interface": "ID3D12DeviceConfiguration1",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "CreateVersionedRootSignatureDeserializerFromSubobjectInLibrary"
+      ]
+    },
+    {
+      "interface": "ID3D12DeviceFactory",
+      "methods": 7,
+      "implemented": 0,
+      "missing": [
+        "InitializeFromGlobalState",
+        "ApplyToGlobalState",
+        "SetFlags",
+        "GetFlags",
+        "GetConfigurationInterface",
+        "EnableExperimentalFeatures",
+        "CreateDevice"
+      ]
+    },
+    {
+      "interface": "ID3D12DeviceRemovedExtendedData",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "GetAutoBreadcrumbsOutput",
+        "GetPageFaultAllocationOutput"
+      ]
+    },
+    {
+      "interface": "ID3D12DeviceRemovedExtendedData1",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "GetAutoBreadcrumbsOutput1",
+        "GetPageFaultAllocationOutput1"
+      ]
+    },
+    {
+      "interface": "ID3D12DeviceRemovedExtendedData2",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "GetPageFaultAllocationOutput2",
+        "GetDeviceState"
+      ]
+    },
+    {
+      "interface": "ID3D12DeviceRemovedExtendedDataSettings",
+      "methods": 3,
+      "implemented": 0,
+      "missing": [
+        "SetAutoBreadcrumbsEnablement",
+        "SetPageFaultEnablement",
+        "SetWatsonDumpEnablement"
+      ]
+    },
+    {
+      "interface": "ID3D12DeviceRemovedExtendedDataSettings1",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "SetBreadcrumbContextEnablement"
+      ]
+    },
+    {
+      "interface": "ID3D12DeviceRemovedExtendedDataSettings2",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "UseMarkersOnlyAutoBreadcrumbs"
+      ]
+    },
+    {
+      "interface": "ID3D12DeviceStatistics",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetStateObjectStatistics"
+      ]
+    },
+    {
+      "interface": "ID3D12DeviceTools",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "SetNextAllocationAddress"
+      ]
+    },
+    {
+      "interface": "ID3D12DeviceTools1",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "GetApplicationSpecificDriverState",
+        "GetApplicationSpecificDriverBlobStatus"
+      ]
+    },
+    {
+      "interface": "ID3D12Fence",
+      "methods": 3,
+      "implemented": 3,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12Fence1",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetCreationFlags"
+      ]
+    },
+    {
+      "interface": "ID3D12GBVDiagnostics",
+      "methods": 6,
+      "implemented": 0,
+      "missing": [
+        "GetGBVEntireSubresourceStatesData",
+        "GetGBVSubresourceState",
+        "GetGBVResourceUniformState",
+        "GetGBVResourceInfo",
+        "GBVReserved0",
+        "GBVReserved1"
+      ]
+    },
+    {
+      "interface": "ID3D12GraphicsCommandList",
+      "methods": 51,
+      "implemented": 51,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12GraphicsCommandList1",
+      "methods": 6,
+      "implemented": 0,
+      "missing": [
+        "AtomicCopyBufferUINT",
+        "AtomicCopyBufferUINT64",
+        "OMSetDepthBounds",
+        "SetSamplePositions",
+        "ResolveSubresourceRegion",
+        "SetViewInstanceMask"
+      ]
+    },
+    {
+      "interface": "ID3D12GraphicsCommandList10",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "SetProgram",
+        "DispatchGraph"
+      ]
+    },
+    {
+      "interface": "ID3D12GraphicsCommandList2",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "WriteBufferImmediate"
+      ]
+    },
+    {
+      "interface": "ID3D12GraphicsCommandList3",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "SetProtectedResourceSession"
+      ]
+    },
+    {
+      "interface": "ID3D12GraphicsCommandList4",
+      "methods": 9,
+      "implemented": 0,
+      "missing": [
+        "BeginRenderPass",
+        "EndRenderPass",
+        "InitializeMetaCommand",
+        "ExecuteMetaCommand",
+        "BuildRaytracingAccelerationStructure",
+        "EmitRaytracingAccelerationStructurePostbuildInfo",
+        "CopyRaytracingAccelerationStructure",
+        "SetPipelineState1",
+        "DispatchRays"
+      ]
+    },
+    {
+      "interface": "ID3D12GraphicsCommandList5",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "RSSetShadingRate",
+        "RSSetShadingRateImage"
+      ]
+    },
+    {
+      "interface": "ID3D12GraphicsCommandList6",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "DispatchMesh"
+      ]
+    },
+    {
+      "interface": "ID3D12GraphicsCommandList7",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "Barrier"
+      ]
+    },
+    {
+      "interface": "ID3D12GraphicsCommandList8",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "OMSetFrontAndBackStencilRef"
+      ]
+    },
+    {
+      "interface": "ID3D12GraphicsCommandList9",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "RSSetDepthBias",
+        "IASetIndexBufferStripCutValue"
+      ]
+    },
+    {
+      "interface": "ID3D12Heap",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12Heap1",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetProtectedResourceSession"
+      ]
+    },
+    {
+      "interface": "ID3D12LifetimeOwner",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "LifetimeStateUpdated"
+      ]
+    },
+    {
+      "interface": "ID3D12LifetimeTracker",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "DestroyOwnedObject"
+      ]
+    },
+    {
+      "interface": "ID3D12MetaCommand",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetRequiredParameterResourceSize"
+      ]
+    },
+    {
+      "interface": "ID3D12Object",
+      "methods": 4,
+      "implemented": 4,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12Pageable",
+      "methods": 0,
+      "implemented": 0,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12PageableTools",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetAllocation"
+      ]
+    },
+    {
+      "interface": "ID3D12PipelineLibrary",
+      "methods": 5,
+      "implemented": 0,
+      "missing": [
+        "StorePipeline",
+        "LoadGraphicsPipeline",
+        "LoadComputePipeline",
+        "GetSerializedSize",
+        "Serialize"
+      ]
+    },
+    {
+      "interface": "ID3D12PipelineLibrary1",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "LoadPipeline"
+      ]
+    },
+    {
+      "interface": "ID3D12PipelineState",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12ProtectedResourceSession",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetDesc"
+      ]
+    },
+    {
+      "interface": "ID3D12ProtectedResourceSession1",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetDesc1"
+      ]
+    },
+    {
+      "interface": "ID3D12ProtectedSession",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "GetStatusFence",
+        "GetSessionStatus"
+      ]
+    },
+    {
+      "interface": "ID3D12QueryHeap",
+      "methods": 0,
+      "implemented": 0,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12Resource",
+      "methods": 7,
+      "implemented": 5,
+      "missing": [
+        "WriteToSubresource",
+        "ReadFromSubresource"
+      ]
+    },
+    {
+      "interface": "ID3D12Resource1",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetProtectedResourceSession"
+      ]
+    },
+    {
+      "interface": "ID3D12Resource2",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetDesc1"
+      ]
+    },
+    {
+      "interface": "ID3D12RootSignature",
+      "methods": 0,
+      "implemented": 0,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12RootSignatureDeserializer",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetRootSignatureDesc"
+      ]
+    },
+    {
+      "interface": "ID3D12SDKConfiguration",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "SetSDKVersion"
+      ]
+    },
+    {
+      "interface": "ID3D12SDKConfiguration1",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "CreateDeviceFactory",
+        "FreeUnusedSDKs"
+      ]
+    },
+    {
+      "interface": "ID3D12ShaderCacheSession",
+      "methods": 4,
+      "implemented": 0,
+      "missing": [
+        "FindValue",
+        "StoreValue",
+        "SetDeleteOnDestroy",
+        "GetDesc"
+      ]
+    },
+    {
+      "interface": "ID3D12StateObject",
+      "methods": 0,
+      "implemented": 0,
+      "missing": []
+    },
+    {
+      "interface": "ID3D12StateObjectProperties",
+      "methods": 4,
+      "implemented": 0,
+      "missing": [
+        "GetShaderIdentifier",
+        "GetShaderStackSize",
+        "GetPipelineStackSize",
+        "SetPipelineStackSize"
+      ]
+    },
+    {
+      "interface": "ID3D12StateObjectProperties1",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetProgramIdentifier"
+      ]
+    },
+    {
+      "interface": "ID3D12SwapChainAssistant",
+      "methods": 4,
+      "implemented": 0,
+      "missing": [
+        "GetLUID",
+        "GetSwapChainObject",
+        "GetCurrentResourceAndCommandQueue",
+        "InsertImplicitSync"
+      ]
+    },
+    {
+      "interface": "ID3D12Tools",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "EnableShaderInstrumentation",
+        "ShaderInstrumentationEnabled"
+      ]
+    },
+    {
+      "interface": "ID3D12Tools1",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "ReserveGPUVARangesAtCreate",
+        "ClearReservedGPUVARangesList"
+      ]
+    },
+    {
+      "interface": "ID3D12Tools2",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "SetApplicationSpecificDriverState"
+      ]
+    },
+    {
+      "interface": "ID3D12VersionedRootSignatureDeserializer",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "GetRootSignatureDescAtVersion",
+        "GetUnconvertedRootSignatureDesc"
+      ]
+    },
+    {
+      "interface": "ID3D12VirtualizationGuestDevice",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "ShareWithHost",
+        "CreateFenceFd"
+      ]
+    },
+    {
+      "interface": "ID3D12WorkGraphProperties",
+      "methods": 13,
+      "implemented": 0,
+      "missing": [
+        "GetNumWorkGraphs",
+        "GetProgramName",
+        "GetWorkGraphIndex",
+        "GetNumNodes",
+        "GetNodeID",
+        "GetNodeIndex",
+        "GetNodeLocalRootArgumentsTableIndex",
+        "GetNumEntrypoints",
+        "GetEntrypointID",
+        "GetEntrypointIndex",
+        "GetEntrypointRecordSizeInBytes",
+        "GetWorkGraphMemoryRequirements",
+        "GetEntrypointRecordAlignmentInBytes"
+      ]
+    }
+  ],
+  "per_interface_dxgi": [
+    {
+      "interface": "IDXGIAdapter",
+      "methods": 3,
+      "implemented": 3,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIAdapter1",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIAdapter2",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIAdapter3",
+      "methods": 6,
+      "implemented": 6,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIAdapter4",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIDecodeSwapChain",
+      "methods": 9,
+      "implemented": 0,
+      "missing": [
+        "PresentBuffer",
+        "SetSourceRect",
+        "SetTargetRect",
+        "SetDestSize",
+        "GetSourceRect",
+        "GetTargetRect",
+        "GetDestSize",
+        "SetColorSpace",
+        "GetColorSpace"
+      ]
+    },
+    {
+      "interface": "IDXGIDevice",
+      "methods": 5,
+      "implemented": 0,
+      "missing": [
+        "GetAdapter",
+        "CreateSurface",
+        "QueryResourceResidency",
+        "SetGPUThreadPriority",
+        "GetGPUThreadPriority"
+      ]
+    },
+    {
+      "interface": "IDXGIDevice1",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "SetMaximumFrameLatency",
+        "GetMaximumFrameLatency"
+      ]
+    },
+    {
+      "interface": "IDXGIDevice2",
+      "methods": 3,
+      "implemented": 0,
+      "missing": [
+        "OfferResources",
+        "ReclaimResources",
+        "EnqueueSetEvent"
+      ]
+    },
+    {
+      "interface": "IDXGIDevice3",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "Trim"
+      ]
+    },
+    {
+      "interface": "IDXGIDevice4",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "OfferResources1",
+        "ReclaimResources1"
+      ]
+    },
+    {
+      "interface": "IDXGIDeviceSubObject",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIDisplayControl",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "IsStereoEnabled",
+        "SetStereoEnabled"
+      ]
+    },
+    {
+      "interface": "IDXGIFactory",
+      "methods": 5,
+      "implemented": 5,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIFactory1",
+      "methods": 2,
+      "implemented": 2,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIFactory2",
+      "methods": 11,
+      "implemented": 11,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIFactory3",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIFactory4",
+      "methods": 2,
+      "implemented": 2,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIFactory5",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIFactory6",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIFactory7",
+      "methods": 2,
+      "implemented": 2,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIFactoryMedia",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "CreateSwapChainForCompositionSurfaceHandle",
+        "CreateDecodeSwapChainForCompositionSurfaceHandle"
+      ]
+    },
+    {
+      "interface": "IDXGIKeyedMutex",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "AcquireSync",
+        "ReleaseSync"
+      ]
+    },
+    {
+      "interface": "IDXGIObject",
+      "methods": 4,
+      "implemented": 4,
+      "missing": []
+    },
+    {
+      "interface": "IDXGIOutput",
+      "methods": 12,
+      "implemented": 0,
+      "missing": [
+        "GetDesc",
+        "GetDisplayModeList",
+        "FindClosestMatchingMode",
+        "WaitForVBlank",
+        "TakeOwnership",
+        "ReleaseOwnership",
+        "GetGammaControlCapabilities",
+        "SetGammaControl",
+        "GetGammaControl",
+        "SetDisplaySurface",
+        "GetDisplaySurfaceData",
+        "GetFrameStatistics"
+      ]
+    },
+    {
+      "interface": "IDXGIOutput1",
+      "methods": 4,
+      "implemented": 0,
+      "missing": [
+        "GetDisplayModeList1",
+        "FindClosestMatchingMode1",
+        "GetDisplaySurfaceData1",
+        "DuplicateOutput"
+      ]
+    },
+    {
+      "interface": "IDXGIOutput2",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "SupportsOverlays"
+      ]
+    },
+    {
+      "interface": "IDXGIOutput3",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "CheckOverlaySupport"
+      ]
+    },
+    {
+      "interface": "IDXGIOutput4",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "CheckOverlayColorSpaceSupport"
+      ]
+    },
+    {
+      "interface": "IDXGIOutput5",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "DuplicateOutput1"
+      ]
+    },
+    {
+      "interface": "IDXGIOutput6",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "GetDesc1",
+        "CheckHardwareCompositionSupport"
+      ]
+    },
+    {
+      "interface": "IDXGIOutputDuplication",
+      "methods": 8,
+      "implemented": 0,
+      "missing": [
+        "GetDesc",
+        "AcquireNextFrame",
+        "GetFrameDirtyRects",
+        "GetFrameMoveRects",
+        "GetFramePointerShape",
+        "MapDesktopSurface",
+        "UnMapDesktopSurface",
+        "ReleaseFrame"
+      ]
+    },
+    {
+      "interface": "IDXGIResource",
+      "methods": 4,
+      "implemented": 0,
+      "missing": [
+        "GetSharedHandle",
+        "GetUsage",
+        "SetEvictionPriority",
+        "GetEvictionPriority"
+      ]
+    },
+    {
+      "interface": "IDXGIResource1",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "CreateSubresourceSurface",
+        "CreateSharedHandle"
+      ]
+    },
+    {
+      "interface": "IDXGISurface",
+      "methods": 3,
+      "implemented": 0,
+      "missing": [
+        "GetDesc",
+        "Map",
+        "Unmap"
+      ]
+    },
+    {
+      "interface": "IDXGISurface1",
+      "methods": 2,
+      "implemented": 0,
+      "missing": [
+        "GetDC",
+        "ReleaseDC"
+      ]
+    },
+    {
+      "interface": "IDXGISurface2",
+      "methods": 1,
+      "implemented": 0,
+      "missing": [
+        "GetResource"
+      ]
+    },
+    {
+      "interface": "IDXGISwapChain",
+      "methods": 10,
+      "implemented": 10,
+      "missing": []
+    },
+    {
+      "interface": "IDXGISwapChain1",
+      "methods": 11,
+      "implemented": 11,
+      "missing": []
+    },
+    {
+      "interface": "IDXGISwapChain2",
+      "methods": 7,
+      "implemented": 7,
+      "missing": []
+    },
+    {
+      "interface": "IDXGISwapChain3",
+      "methods": 4,
+      "implemented": 4,
+      "missing": []
+    },
+    {
+      "interface": "IDXGISwapChain4",
+      "methods": 1,
+      "implemented": 1,
+      "missing": []
+    },
+    {
+      "interface": "IDXGISwapChainMedia",
+      "methods": 3,
+      "implemented": 0,
+      "missing": [
+        "GetFrameStatisticsMedia",
+        "SetPresentDuration",
+        "CheckPresentDurationSupport"
+      ]
+    }
+  ]
+}

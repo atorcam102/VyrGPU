@@ -1,0 +1,25 @@
+name: Feature / research proposal
+description: Propose new functionality, an experiment or a design change
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What should VyrGPU be able to do? Which ROADMAP item does it relate to?
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: Proposed approach
+      description: APIs involved (with links to official docs), expected costs, how it will be measured.
+    validations:
+      required: true
+  - type: checkboxes
+    id: limits
+    attributes:
+      label: Hard limits
+      options:
+        - label: The proposal does not modify vendor drivers or system files, does not weaken Windows security, and does not target anti-cheat/DRM.
+          required: true

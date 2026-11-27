@@ -1,0 +1,18 @@
+name: Benchmark results from new hardware
+description: Share measurements from your GPUs (very welcome)
+labels: [benchmark]
+body:
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware
+      description: GPUs, PCIe slots/links, CPU, motherboard, RAM, driver version, Windows build.
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Results
+      description: Attach the JSON files from `bench/results/` produced by vyr_probe / vyr_vram / vyr_compute / the layer runners. GPUs must be idle while measuring.
+    validations:
+      required: true

@@ -5,18 +5,70 @@
 VyrGPU is an experimental virtual GPU for Windows. It presents a
 **"VyrGPU Virtual Graphics Adapter"** to unmodified Direct3D 12 applications
 and executes their work on several physical GPUs through the vendors' official
-drivers.
+drivers. The long-term goal: any application (games, Blender, Unreal Engine,
+AI runtimes) sees one GPU with the combined VRAM, and more compute than the
+strongest physical GPU alone.
 
 Documentation: [Architecture](docs/ARCHITECTURE.md) · [Results](docs/RESULTS.md) ·
-[Virtual adapter research](docs/VIRTUAL_ADAPTER_RESEARCH.md) · [Roadmap](ROADMAP.md)
+[Virtual adapter research](docs/VIRTUAL_ADAPTER_RESEARCH.md) · [Roadmap](ROADMAP.md) ·
+[Contributing](CONTRIBUTING.md) · [Rules for AI agents](AGENTS.md)
+
+## Project status: measured, not estimated
+
+Every percentage below is computed by
+[`tools/api_coverage.py`](tools/api_coverage.py) from the official Windows
+SDK 10.0.26100 headers and from this repository's source code and benchmark
+files. Regenerate it with `python tools/api_coverage.py`; the raw data is in
+[`bench/results/api_coverage.json`](bench/results/api_coverage.json).
+
+**API surface implemented by the VyrGPU virtual device.** Universe: every
+method declared by every COM interface in the SDK headers. "Implemented" means
+a VyrGPU wrapper really implements the method on every physical GPU; stubs
+that return `E_NOTIMPL` are not counted.
+
+| API surface | implemented / total methods | coverage |
+|---|---|---|
+| Direct3D 12, all interfaces in `d3d12.h` (81 interfaces, incl. `ID3D12Device1..14`, `ID3D12GraphicsCommandList1..10`, raytracing state objects, tools) | 113 / 277 | **40.8 %** |
+| Direct3D 12 base interfaces (`ID3D12Device`, `ID3D12GraphicsCommandList`, queues, resources, heaps, fences, PSOs, ...) | 113 / 121 | **93.4 %** |
+| DXGI, all interfaces in `dxgi.h` … `dxgi1_6.h` | 75 / 148 | **50.7 %** |
+| DXGI factory + adapter + swap chain families (what the virtual adapter needs) | 75 / 75 | **100.0 %** |
+| **Direct3D 12 + DXGI combined** | **188 / 425** | **44.2 %** |
+
+The 8 missing base methods are tiled/reserved resources (`CreateReservedResource`,
+`UpdateTileMappings`, `CopyTileMappings`), shared handles
+(`CreateSharedHandle`, `OpenSharedHandle`, `OpenSharedHandleByName`) and
+`WriteToSubresource` / `ReadFromSubresource`. Real game engines need the
+missing newer interfaces (`ID3D12Device1+`, `ID3D12GraphicsCommandList1+`),
+which is why they do not run yet.
+
+**Feasibility criteria of the project brief, checked against evidence files.**
+
+| # | criterion | met | evidence |
+|---|---|---|---|
+| 1 | Simultaneous real operations on both GPUs | ✅ | `ms_samples.json`, `compute_aggregation*` |
+| 2 | More than 16 GB of physical VRAM used effectively | ✅ | `vram_aggregation.json`: 18.5 GiB resident, verified |
+| 3 | Automatic management of distributed memory | ✅ | auto-calibrated placement in `vram_aggregation.json` |
+| 4 | Correct synchronisation between devices | ✅ | identical frames from both GPUs |
+| 5 | Both GPUs behind one logical device | ✅ | "VyrGPU Virtual Graphics Adapter" |
+| 6 | Unmodified external graphics application runs | ✅ | 5 Microsoft DirectX samples |
+| 7 | That application verifiably uses both GPUs | ✅ | ~50 % of frames rendered by each GPU |
+| 8 | Bottlenecks identified and quantified | ⏳ | waits for `pcie_model.json` (clean benchmark run in progress) |
+| 9 | Evidence that a better PCIe link would help | ⏳ | waits for `pcie_model.json` |
+| | **Total** | **7 / 9 = 77.8 %** | |
+
+These figures measure API coverage and criteria. They do not measure how
+fast the result is: see [docs/RESULTS.md](docs/RESULTS.md) for performance.
 
 ## Build
 
-Requirements: Visual Studio 2022 Build Tools (MSVC, MASM), Windows SDK
-10.0.26100, CMake ≥ 3.24, Ninja. No CUDA toolkit is needed.
+Requirements: Windows 10/11 x64, Visual Studio 2022 or Build Tools (MSVC,
+MASM), Windows SDK 10.0.26100, CMake ≥ 3.24, Ninja, Python 3.10+. No CUDA
+toolkit is needed.
 
 ```powershell
-D:\VryGPU\build.cmd
+git clone https://github.com/atorcam102/VyrGPU.git
+cd VyrGPU
+.\build.cmd
 ```
 
 Outputs: `build/bin/` (tools, `dx12_spin`) and `build/layer_bin/`
@@ -31,7 +83,9 @@ Outputs: `build/bin/` (tools, `dx12_spin`) and `build/layer_bin/`
 | `vyr_compute` | aggregated compute, 7 strategies, DAG | `compute_aggregation.json` |
 | `vyr_diag` | duplex, queue/engine overlap, power-state ramp | `diag.json` |
 | `vyr_model` | PCIe bottleneck model (measured vs estimated) | `pcie_model.json` |
+| `tools/api_coverage.py` | measured API coverage and feasibility criteria | `api_coverage.json` |
 | `tests/run_layer_bench.py` | runs an unmodified D3D12 app natively and through the layer | `layer_*.json` |
+| `tests/run_ms_samples.py` | runs Microsoft's official samples natively and through the layer | `ms_samples.json` |
 | `tests/run_all_when_idle.py` | waits for idle GPUs, then runs everything | all of the above |
 
 ## Using the virtual adapter with an application
@@ -44,6 +98,7 @@ Environment variables:
 * `VYR_MODE=afr|broadcast|primary`
 * `VYR_AFR=0,0,1` (frame pattern)
 * `VYR_HIDE=1` (hide the physical adapters)
+* `VYR_CAPTURE=N` (save presented frame N)
 * `VYR_DRED=1` (device-removed diagnostics)
 * `VYR_LOG=2`
 
@@ -51,3 +106,39 @@ The log is written to `vyrgpu.log` and per-GPU statistics to
 `vyrgpu_stats.json`, both next to the executable.
 
 Do not use the layer with online games protected by anti-cheat software.
+
+## Contributing and pull requests
+
+Contributions from people and from AI agents are welcome. AI agents must
+follow [AGENTS.md](AGENTS.md); everyone follows
+[CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
+How to send a pull request:
+
+1. Pick an open ⏳ item in [ROADMAP.md](ROADMAP.md), or open an issue first
+   for anything large.
+2. Fork, then create a branch named `feat/…`, `fix/…`, `docs/…`, `perf/…` or
+   `research/…`.
+3. Make one focused change. Build in Release with no new warnings.
+4. Run what your hardware allows:
+   - `tests/run_layer_bench.py` (images must stay identical);
+   - `tests/run_ms_samples.py`;
+   - the affected tool, committing the regenerated JSON.
+5. Tag every number `MEASURED` or `ESTIMATED`. Update `ROADMAP.md` and
+   `docs/` when behaviour changes.
+6. Open the PR against `main` and fill in the template, including what you
+   could **not** test.
+
+Every PR is reviewed by the maintainer. The review checks, in order:
+
+1. Safety: no driver modification, no security bypass, no anti-cheat or DRM
+   evasion.
+2. Correctness.
+3. Evidence behind every claim.
+4. Tests.
+5. Docs.
+
+PRs with fabricated or unverified results, or that weaken tests, are closed.
+
+Security issues: see [SECURITY.md](SECURITY.md). License: [Apache 2.0](LICENSE).

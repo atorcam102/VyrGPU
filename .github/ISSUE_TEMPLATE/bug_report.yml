@@ -1,0 +1,29 @@
+name: Bug report
+description: Something does not work (build, tools, or the virtual adapter layer)
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you run, what did you expect, what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware and system
+      description: GPUs, driver version, PCIe links (first lines of `vyr_probe`), Windows build.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Tool output, `vyrgpu.log`, `vyrgpu_stats.json` (layer issues). Remove personal paths.
+      render: text
+  - type: input
+    id: app
+    attributes:
+      label: Application (layer issues)
+      description: Name and version of the D3D12 application. Do not report issues with anti-cheat protected online games.
