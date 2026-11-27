@@ -1,0 +1,118 @@
+
+  D3D12 caps: {"resource_binding_tier":3,"resource_heap_tier":2,"cross_node_sharing_tier":0,"cross_adapter_row_major_te
+xture":false,"uma":false,"cache_coherent_uma":false,"va_bits_per_resource":40,"va_bits_per_process":44,"copy_queue_time
+stamps":true,"gpu_upload_heap_supported":true,"node_count":1,"max_feature_level":"12_2"}
+  D3D12 caps: {"resource_binding_tier":3,"resource_heap_tier":2,"cross_node_sharing_tier":0,"cross_adapter_row_major_te
+xture":false,"uma":false,"cache_coherent_uma":false,"va_bits_per_resource":40,"va_bits_per_process":40,"copy_queue_time
+stamps":true,"gpu_upload_heap_supported":false,"node_count":1,"max_feature_level":"12_2"}
+  gpu0  UPLOAD heap: local-segment delta +256 MiB, copy 121.2 GB/s
+  gpu0  duplex factor 1.53 (H2D||D2H vs serial)
+  gpu1  UPLOAD heap: local-segment delta +0 MiB, copy 0.8 GB/s
+  gpu1  duplex factor 1.22 (H2D||D2H vs serial)
+gpu0 link model: H2D 41.23 GB/s (+55 us), D2H 37.74 GB/s (+44 us)
+gpu1 link model: H2D 0.80 GB/s (+85 us), D2H 0.82 GB/s (+56 us)
+
+=== resident_hash  (n=67108864, iters=256, 32 chunks) ===
+  CPU reference checksum 0xaada0003 (3.07s)
+  gpu0 kernel throughput 6.632 G items/s
+  gpu1 kernel throughput 1.360 G items/s
+  bandwidth-aware decision: 2 GPUs, predicted 8.70 ms vs 10.42 ms single (1.20x)
+  single0              10.94 ms  speedup  1.00x  shares [1.00 0.00]  model    10.42 ms  OK  (checksum 0xaada0003 vs 
+ref 0xaada0003)
+  single1              36.68 ms  speedup  0.30x  shares [0.00 1.00]  model    49.63 ms  OK  (checksum 0xaada0003 vs 
+ref 0xaada0003)
+  equal                18.56 ms  speedup  0.59x  shares [0.50 0.50]  model    24.96 ms  OK  (checksum 0xaada0003 vs 
+ref 0xaada0003)
+  proportional          9.25 ms  speedup  1.18x  shares [0.84 0.16]  model     8.84 ms  OK  (checksum 0xaada0003 vs 
+ref 0xaada0003)
+  dynamic_greedy       10.60 ms  speedup  1.03x  shares [0.72 0.28]  model    14.17 ms  OK  (checksum 0xaada0003 vs 
+ref 0xaada0003)
+  dynamic_guarded       9.43 ms  speedup  1.16x  shares [0.75 0.25]  model    12.63 ms  OK  (checksum 0xaada0003 vs 
+ref 0xaada0003)
+  bandwidth_aware       9.22 ms  speedup  1.19x  shares [0.84 0.16]  model     8.84 ms  OK  (checksum 0xaada0003 vs 
+ref 0xaada0003)
+
+=== host_hash_i64  (n=33554432, iters=64, 16 chunks) ===
+  gpu0 kernel throughput 25.206 G items/s
+  gpu1 kernel throughput 7.367 G items/s
+  bandwidth-aware decision: secondary GPUs give < 3% predicted gain: primary only (7.21 ms)
+  single0               6.61 ms  speedup  1.00x  shares [1.00 0.00]  model     7.21 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  single1             226.31 ms  speedup  0.03x  shares [0.00 1.00]  model   331.93 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  equal               117.76 ms  speedup  0.06x  shares [0.50 0.50]  model   166.19 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  proportional         63.48 ms  speedup  0.10x  shares [0.75 0.25]  model    83.31 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  dynamic_greedy       63.46 ms  speedup  0.10x  shares [0.75 0.25]  model    83.31 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  dynamic_guarded       6.70 ms  speedup  0.99x  shares [1.00 0.00]  model     7.21 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  bandwidth_aware       6.69 ms  speedup  0.99x  shares [1.00 0.00]  model     7.21 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+
+=== host_hash_i1024  (n=33554432, iters=1024, 16 chunks) ===
+  gpu0 kernel throughput 1.678 G items/s
+  gpu1 kernel throughput 0.494 G items/s
+  bandwidth-aware decision: 2 GPUs, predicted 19.30 ms vs 20.40 ms single (1.06x)
+  single0              21.02 ms  speedup  1.00x  shares [1.00 0.00]  model    20.40 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  single1             229.35 ms  speedup  0.09x  shares [0.00 1.00]  model   331.93 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  equal               122.04 ms  speedup  0.17x  shares [0.50 0.50]  model   166.19 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  proportional         66.22 ms  speedup  0.32x  shares [0.75 0.25]  model    83.31 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  dynamic_greedy       67.56 ms  speedup  0.31x  shares [0.75 0.25]  model    83.31 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  dynamic_guarded      21.70 ms  speedup  0.97x  shares [1.00 0.00]  model    20.40 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  bandwidth_aware      27.43 ms  speedup  0.77x  shares [0.94 0.06]  model    21.16 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+
+=== host_hash_i8192  (n=8388608, iters=8192, 4 chunks) ===
+  gpu0 kernel throughput 0.210 G items/s
+  gpu1 kernel throughput 0.062 G items/s
+  bandwidth-aware decision: 2 GPUs, predicted 31.28 ms vs 40.28 ms single (1.29x)
+  single0              41.57 ms  speedup  1.00x  shares [1.00 0.00]  model    40.28 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  single1             165.44 ms  speedup  0.25x  shares [0.00 1.00]  model   136.55 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  equal               116.93 ms  speedup  0.36x  shares [0.50 0.50]  model    68.50 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  proportional         66.96 ms  speedup  0.62x  shares [0.75 0.25]  model    34.47 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  dynamic_greedy       55.24 ms  speedup  0.75x  shares [0.50 0.50]  model    68.50 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  dynamic_guarded     202.95 ms  speedup  0.20x  shares [1.00 0.00]  model    40.28 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+  bandwidth_aware     116.34 ms  speedup  0.36x  shares [0.75 0.25]  model    34.47 ms  OK  (1M random samples: 0 
+mismatches, unwritten chunks 0)
+
+=== host_axpy  (n=67108864, iters=0, 32 chunks) ===
+  gpu0 kernel throughput 257.004 G items/s
+  gpu1 kernel throughput 25.986 G items/s
+  bandwidth-aware decision: secondary GPUs give < 3% predicted gain: primary only (20.53 ms)
+  single0              36.39 ms  speedup  1.00x  shares [1.00 0.00]  model    20.53 ms  OK  (full check: 0 mismatches)
+  single1             684.67 ms  speedup  0.05x  shares [0.00 1.00]  model  1000.66 ms  OK  (full check: 0 mismatches)
+  equal               347.62 ms  speedup  0.10x  shares [0.50 0.50]  model   500.55 ms  OK  (full check: 0 mismatches)
+  proportional         74.16 ms  speedup  0.49x  shares [0.91 0.09]  model    94.21 ms  OK  (full check: 0 mismatches)
+  dynamic_greedy       95.18 ms  speedup  0.38x  shares [0.88 0.12]  model   125.47 ms  OK  (full check: 0 mismatches)
+  dynamic_guarded      41.45 ms  speedup  0.88x  shares [1.00 0.00]  model    20.53 ms  OK  (full check: 0 mismatches)
+  bandwidth_aware      49.37 ms  speedup  0.74x  shares [1.00 0.00]  model    20.53 ms  OK  (full check: 0 mismatches)
+
+=== dag_stencil (K=32 chunks x 2097152 items, A:64 iters, B:64 iters, B[i] needs A[i+1]) ===
+  single0                      22.53 ms  speedup  1.00x  chunks gpu0/gpu1 32/ 0  crossings  0 (xfer 0.2 ms)  model 
+5.37 ms  OK
+  interleaved                 354.74 ms  speedup  0.06x  chunks gpu0/gpu1 16/16  crossings 32 (xfer 342.8 ms)  model 
+349.23 ms  OK
+  contiguous_proportional      31.41 ms  speedup  0.72x  chunks gpu0/gpu1 27/ 5  crossings  2 (xfer 21.6 ms)  model 
+25.54 ms  OK
+  dependency_aware             13.64 ms  speedup  1.65x  chunks gpu0/gpu1 32/ 0  crossings  0 (xfer 0.2 ms)  model 
+5.37 ms  OK
+
+Saved bench/results/compute_aggregation.json
+
+
+
+[exited with code 0]

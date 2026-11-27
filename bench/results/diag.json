@@ -1,0 +1,112 @@
+[
+  {
+    "gpu": 0,
+    "name": "NVIDIA GeForce RTX 5070 Ti",
+    "h2d_shared_heap_GBps": 37.8121,
+    "h2d_sysmem_heap_GBps": 38.4358,
+    "d2h_shared_heap_GBps": 39.96,
+    "d2h_sysmem_heap_GBps": 37.163,
+    "duplex_concurrent_ms": 1.9148,
+    "duplex_serial_ms": 1.7903,
+    "duplex_speedup": 0.93498,
+    "duplex_shared_both_ms": 1.66,
+    "duplex_two_copy_queues_ms": 1.7016,
+    "duplex_two_copy_queues_shared_ms": 1.5948,
+    "wake": [
+      {
+        "idle_ms": 0,
+        "gen_before": 5,
+        "gen_after": 5,
+        "first_ms": 0.2515,
+        "second_ms": 0.2498,
+        "third_ms": 0.2376
+      },
+      {
+        "idle_ms": 100,
+        "gen_before": 5,
+        "gen_after": 5,
+        "first_ms": 0.3867,
+        "second_ms": 0.2984,
+        "third_ms": 0.2687
+      },
+      {
+        "idle_ms": 500,
+        "gen_before": 5,
+        "gen_after": 5,
+        "first_ms": 0.3178,
+        "second_ms": 0.2705,
+        "third_ms": 0.2582
+      },
+      {
+        "idle_ms": 2000,
+        "gen_before": 5,
+        "gen_after": 5,
+        "first_ms": 1.3042,
+        "second_ms": 1.2633,
+        "third_ms": 1.2376
+      }
+    ],
+    "rampup_ms": 305.916,
+    "keepalive_200ms_8MiB_ms": 0.3369,
+    "kernel_cold_ms": 1.24912,
+    "kernel_warm_ms": 1.24688,
+    "kernel_with_copy_ms": 1.2472,
+    "copy_during_kernel_ms": 0.8432,
+    "copy_alone_ms": 0.8874
+  },
+  {
+    "gpu": 1,
+    "name": "NVIDIA GeForce RTX 2060",
+    "h2d_shared_heap_GBps": 0.793803,
+    "h2d_sysmem_heap_GBps": 0.793472,
+    "d2h_shared_heap_GBps": 0.820729,
+    "d2h_sysmem_heap_GBps": 0.821919,
+    "duplex_concurrent_ms": 55.4725,
+    "duplex_serial_ms": 83.095,
+    "duplex_speedup": 1.49795,
+    "duplex_shared_both_ms": 54.0893,
+    "duplex_two_copy_queues_ms": 78.4302,
+    "duplex_two_copy_queues_shared_ms": 83.0536,
+    "wake": [
+      {
+        "idle_ms": 0,
+        "gen_before": 3,
+        "gen_after": 3,
+        "first_ms": 10.6618,
+        "second_ms": 10.704,
+        "third_ms": 10.6879
+      },
+      {
+        "idle_ms": 100,
+        "gen_before": 3,
+        "gen_after": 3,
+        "first_ms": 10.7002,
+        "second_ms": 10.6623,
+        "third_ms": 10.6384
+      },
+      {
+        "idle_ms": 500,
+        "gen_before": 3,
+        "gen_after": 3,
+        "first_ms": 10.7121,
+        "second_ms": 10.6906,
+        "third_ms": 10.7108
+      },
+      {
+        "idle_ms": 2000,
+        "gen_before": 3,
+        "gen_after": 3,
+        "first_ms": 43.5825,
+        "second_ms": 43.4055,
+        "third_ms": 43.329
+      }
+    ],
+    "rampup_ms": 292.803,
+    "keepalive_200ms_8MiB_ms": 43.5473,
+    "kernel_cold_ms": 19.688,
+    "kernel_warm_ms": 6.05459,
+    "kernel_with_copy_ms": 6.05539,
+    "copy_during_kernel_ms": 42.3639,
+    "copy_alone_ms": 42.2705
+  }
+]

@@ -1,0 +1,118 @@
+"""Runs Microsoft's official DirectX-Graphics-Samples (D3D12HelloWorld), built
+from unmodified source, natively and through the VyrGPU layer.
+
+Each sample's output folder (exe, Agility SDK D3D12\\ folder, shaders) is
+copied to build/ms_samples/<config>/<sample>; for VyrGPU configurations the
+three layer DLLs are added next to the exe. The sample window is shown
+without activation, runs for --seconds, then receives WM_CLOSE (the samples
+render on WM_PAINT and exit normally on close). VyrGPU writes
+vyrgpu_stats.json (frames per GPU, capture hash of frame --capture).
+
+Usage: python tests/run_ms_samples.py [--seconds 5] [--capture 101]
+"""
+import argparse
+import ctypes
+import ctypes.wintypes as wt
+import json
+import os
+import shutil
+import subprocess
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, "external", "DirectX-Graphics-Samples", "Samples", "Desktop", "D3D12HelloWorld", "src")
+SAMPLES = ["HelloTriangle", "HelloFrameBuffering", "HelloConstBuffers", "HelloTexture", "HelloBundles"]
+LAYER = os.path.join(ROOT, "build", "layer_bin")
+WORK = os.path.join(ROOT, "build", "ms_samples")
+
+user32 = ctypes.windll.user32
+WM_CLOSE = 0x0010
+EnumWindowsProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+
+def windows_of(pid):
+    found = []
+
+    def cb(hwnd, _):
+        p = wt.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+        if p.value == pid and user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return True
+
+    user32.EnumWindows(EnumWindowsProc(cb), 0)
+    return found
+
+
+def run_one(exe_dir, exe, env_extra, seconds):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VYR_")}
+    env.update(env_extra)
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 4  # SW_SHOWNOACTIVATE: do not steal focus
+    t0 = time.time()
+    p = subprocess.Popen([os.path.join(exe_dir, exe)], cwd=exe_dir, env=env, startupinfo=si)
+    time.sleep(seconds)
+    alive = p.poll() is None
+    for h in windows_of(p.pid):
+        user32.PostMessageW(h, WM_CLOSE, 0, 0)
+    try:
+        code = p.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        code = "killed"
+    return {"alive_after_run": alive, "exit_code": code, "wall_s": round(time.time() - t0, 2)}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seconds", type=float, default=5)
+    ap.add_argument("--capture", type=int, default=101)
+    ap.add_argument("--out", default=os.path.join(ROOT, "bench", "results", "ms_samples.json"))
+    a = ap.parse_args()
+    configs = [("native", None), ("vyr_primary", {"VYR_MODE": "primary"}),
+               ("vyr_afr_01", {"VYR_MODE": "afr", "VYR_AFR": "0,1"}), ("vyr_afr_1", {"VYR_MODE": "afr", "VYR_AFR": "1"})]
+    results = []
+    for s in SAMPLES:
+        src = os.path.join(SRC, s, "bin", "x64", "Release")
+        exe = "D3D12%s.exe" % s
+        if not os.path.exists(os.path.join(src, exe)):
+            print("missing", exe)
+            continue
+        hashes = {}
+        for name, env in configs:
+            d = os.path.join(WORK, name, s)
+            shutil.rmtree(d, ignore_errors=True)
+            shutil.copytree(src, d)
+            if env is not None:
+                for dll in ("vyrgpu.dll", "dxgi.dll", "d3d12.dll"):
+                    shutil.copy2(os.path.join(LAYER, dll), d)
+                env = dict(env, VYR_CAPTURE=str(a.capture), VYR_DRED="1")
+            r = run_one(d, exe, env or {}, a.seconds)
+            r.update({"sample": s, "config": name})
+            sp = os.path.join(d, "vyrgpu_stats.json")
+            if os.path.exists(sp):
+                with open(sp) as f:
+                    r["vyrgpu_stats"] = json.load(f)
+                hashes[name] = r["vyrgpu_stats"]["capture"]["image_hash"]
+            lp = os.path.join(d, "vyrgpu.log")
+            if os.path.exists(lp):
+                with open(lp, errors="replace") as f:
+                    r["log_tail"] = f.read().splitlines()[-6:]
+            st = r.get("vyrgpu_stats")
+            per = "/".join(str(g["frames_rendered"]) for g in st["gpus"]) if st else "-"
+            cap = st["capture"] if st else {}
+            print("%-20s %-12s exit=%-6s alive=%s frames/GPU=%-10s capture f%s gpu%s %s" % (
+                s, name, r["exit_code"], r["alive_after_run"], per, cap.get("frame"), cap.get("rendered_by_gpu"),
+                cap.get("image_hash")), flush=True)
+            results.append(r)
+        vals = set(hashes.values())
+        print("   -> captured frames identical across VyrGPU configs: %s" % (len(vals) == 1 and len(hashes) == 3), flush=True)
+    os.makedirs(os.path.dirname(a.out), exist_ok=True)
+    with open(a.out, "w") as f:
+        json.dump(results, f, indent=2)
+    print("saved", a.out)
+
+
+if __name__ == "__main__":
+    main()

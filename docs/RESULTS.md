@@ -1,0 +1,165 @@
+# VyrGPU results (measured on the development machine, 2026-11-27)
+
+Hardware: RTX 5070 Ti 16 GB (PCIe 5.0 x16, CPU root port), RTX 2060 6 GB
+(PCIe 3.0 x1, behind the AM5 chipset switch), Ryzen 7 9800X3D (its iGPU is
+detected and excluded as UMA), 15 GB RAM, Windows 11, NVIDIA driver 621.24.
+
+Every number below is **MEASURED** unless tagged **ESTIMATED**. Raw data is in
+`bench/results/*.json`, and each file names the tool that produced it.
+
+> Measurement hygiene: during the second compute run a game was running on
+> the RTX 5070 Ti (72–76% utilisation). That run is
+> kept separately as `compute_aggregation_contended.*` and is not used
+> for conclusions. All tools now refuse to measure while a GPU is busy
+> (`ensure_gpus_idle`, NVML utilisation). `tests/run_all_when_idle.py`
+> re-runs the suite automatically once the GPUs have been idle for 60 s.
+
+## 1. Topology and links (`vyr_probe` → `topology.json`)
+
+| | RTX 5070 Ti | RTX 2060 |
+|---|---|---|
+| PCIe link (live, NVML) | Gen5 x16 (63.0 GB/s theor.) | **Gen3 x1** (0.985 GB/s theor.); PnP property reads Gen1 x1 when idle |
+| Upstream | CPU root port | chipset downstream port → chipset upstream port → root port |
+| H2D from true system memory | 40.4 GB/s (64%) | **0.80 GB/s (81%)** |
+| D2H | 37.6 GB/s | 0.82 GB/s |
+| H2D ‖ D2H duplex factor | 1.53 | 1.22–1.5 |
+| Local VRAM copy / kernel read | 121 / 773 GB/s | 55 / 297 GB/s |
+| UPLOAD heap placement | **in VRAM (BAR)**: +256 MiB local usage, copies at 120 GB/s | system memory |
+
+* Cross-adapter (shared heap, pipelined): GPU0→GPU1 0.79 GB/s, GPU1→GPU0
+  0.82 GB/s. Latency for 4 KiB is 0.12 ms. CPU-staged: 0.75 / 0.79 GB/s.
+* Direct GPU↔GPU transfers: **not available**. CUDA reports
+  `cuDeviceCanAccessPeer = 0` both ways (WDDM), and D3D12
+  `CrossNodeSharingTier = 0`, `node_count = 1`.
+* Power states (`vyr_diag`): after about 2 s idle an 8 MiB copy to the 2060
+  takes 43.6 ms (0.19 GB/s, Gen1-level) instead of 10.6 ms, and the 5070 Ti
+  link drops to Gen2. It takes about 300 ms of sustained traffic to recover.
+  A small keep-alive keeps the 5070 Ti awake, not the 2060.
+
+## 2. VRAM aggregation (`vyr_vram` → `vram_aggregation.json`, `vram_overcommit.json`)
+
+Memory categories:
+* **Physical aggregate:** sum of dedicated VRAM, 21.44 GiB.
+* **Allocated:** committed resources.
+* **Resident:** allocated minus pages whose on-GPU read bandwidth proves they
+  sit in system RAM (< 4× link bandwidth).
+* **Replicated:** copies on more than one GPU; 0 in these runs.
+* **Virtual accessible:** the logical address range.
+* **Paged to RAM:** demoted pages; the host working set confirms it.
+
+| target | GPU0 / GPU1 placement | resident VRAM | paged to RAM | full GPU verify + host spot checks | host working set Δ |
+|---|---|---|---|---|---|
+| 12 GiB | 12.00 / 0 | 12.00 GiB | 0 | 0 errors | +0.00 GiB |
+| 16 GiB | 13.75 / 2.25 | 16.00 GiB | 0 | 0 errors | +0.00 GiB |
+| 17 GiB | 13.75 / 3.25 | 17.00 GiB | 0 | 0 errors | +0.00 GiB |
+| 18 GiB | 13.75 / 4.25 | **18.00 GiB** | 0 | 0 errors | +0.00 GiB |
+| max (auto-calibrated) | 13.75 / 4.75 | **18.50 GiB** | 0 | 0 errors | +0.00 GiB |
+| 19, 20 GiB | — | not reachable fully resident on this machine | | | |
+| 20 GiB overcommit | 14.75 / 5.25 | 19.25 GiB | 0.75 GiB (GPU0) | 0 errors | +0.76 GiB |
+
+* Every page on the 2060 reads at 210–290 GB/s on the GPU, which is
+  impossible over its 0.98 GB/s link. The data is **physically in the 2060's
+  VRAM**.
+* 18.5 GiB resident is more than the 5070 Ti's 15.62 GiB of physical VRAM.
+* Gotchas found:
+  * DXGI `CurrentUsage` kept reporting the demoted pages as local, so only
+    the bandwidth check exposed the demotion.
+  * The process commit charge grows 1:1 with VRAM allocations (pagefile
+    backing reservation) while the working set stays at +0. The aggregate
+    VRAM is therefore also bounded by the system commit limit.
+* A single 256 MiB allocation per page means "one logical range spread over
+  two devices" (VyrGPU logical space). It is not one D3D12 resource visible to
+  any application. The transparent layer mirrors resources instead
+  (section 4).
+
+## 3. Aggregated compute (`vyr_compute`)
+
+Clean warm run v1 (`compute_aggregation_warm_v1.log`, 2 Mi-item chunks).
+Wall time includes all transfers and synchronization. Every run was verified:
+CPU reference checksum, 1 M random samples or full compare.
+
+| workload | 5070 Ti alone | 2060 alone | best two-GPU strategy | result |
+|---|---|---|---|---|
+| resident_hash (compute bound, data stays on GPU) | 10.94 ms | 36.68 ms | bandwidth-aware 9.22 ms | **1.19× faster** (model predicted 1.20×) |
+| host_hash_i64 (transfer bound) | 6.61 ms | 226 ms | bandwidth-aware → GPU0 only | 2060 would make it 10× slower; scheduler declines it |
+| host_hash_i1024 | 21.0 ms | 229 ms | guarded dynamic → GPU0 only | no gain at x1 |
+| host_axpy (pure bandwidth) | 36.4 ms | 685 ms | guarded dynamic → GPU0 only | no gain at x1 |
+| dag (full 8 MiB dependency) | — | — | dependency-aware → GPU0 only | each crossing costs ~10.5 ms at x1 |
+
+Observations:
+* Calibration without warm-up mis-measured the 2060 by 2–3×: link and clocks
+  were in a power-saving state. Calibration now always warms up.
+* Equal / proportional splits that ignore bandwidth are 3–20× slower on
+  transfer-bound loads. The bandwidth-aware and guarded strategies never lose
+  more than noise against the best single GPU.
+* Contended run (5070 Ti busy with a game, *not* used for conclusions):
+  dynamic scheduling moved work to the idle 2060 and finished 1.5–2.3× faster
+  than the contended 5070 Ti alone. Adaptive scheduling also helps when the
+  primary GPU is shared.
+
+*Run v2 (adaptive chunking, pipeline fill model, halo DAG) is queued in
+`run_all_when_idle.py`. Results will be added here and to
+`compute_aggregation.json`.*
+
+## 4. Transparent virtual GPU (`layer/`, `tests/run_layer_bench.py`)
+
+Unmodified plain-D3D12 test program (`dx12_spin`), 240 frames, the app's own
+capture of frame 201 (`layer_correctness_smoke.json`):
+
+| configuration | adapter the app selected | frames GPU0 / GPU1 | image hash | ms/frame* |
+|---|---|---|---|---|
+| native | NVIDIA GeForce RTX 5070 Ti | — | 22b42c91625f54d0 | 0.41 |
+| VyrGPU primary | **VyrGPU Virtual Graphics Adapter (21950 MiB)** | 240 / 0 | 22b42c91625f54d0 | 0.67 |
+| VyrGPU AFR "1" | VyrGPU Virtual Graphics Adapter | 1 / 239 | 22b42c91625f54d0 | 4.71 |
+| VyrGPU AFR "0,1" | VyrGPU Virtual Graphics Adapter | 120 / 120 | 22b42c91625f54d0 | 2.38 |
+| VyrGPU broadcast | VyrGPU Virtual Graphics Adapter | both execute all | 22b42c91625f54d0 | 0.55 |
+
+\* Light frames, measured while a game was running on GPU0: indicative only.
+GPU-bound frame timings are queued (`layer_afr.json`, `layer_afr_heavy.json`).
+
+* Frame 201 was executed **by the RTX 2060** and is pixel-identical to the
+  native RTX 5070 Ti frame.
+* With light frames, frames rendered on the 2060 are bound by the
+  cross-adapter copy of the finished frame. At 1280×720×4 B = 3.7 MB over
+  0.8 GB/s that is ≈ 4.6 ms, consistent with the 4.71 ms all-on-GPU1 result.
+
+### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)
+
+Source: github.com/microsoft/DirectX-Graphics-Samples at commit `68a2b1e9`, D3D12HelloWorld.
+Built from **unmodified source** with MSBuild (Release x64). The samples ship
+the D3D12 Agility SDK 1.618.3 (their own `D3D12Core.dll`), use DXC-compiled
+shaders, and delay-load `d3d12.dll`. Each sample ran about 5 s per
+configuration with the layer DLLs copied next to the `.exe`. Frame 101 was
+captured by the layer from the real swap-chain buffer just before Present.
+
+| sample | primary: frames GPU0/GPU1 | AFR 0,1: frames GPU0/GPU1 | AFR "1": frames GPU0/GPU1 | frame 101 rendered by | identical image in all 3 modes |
+|---|---|---|---|---|---|
+| D3D12HelloTriangle | 949 / 0 | 478 / 478 | 1 / 834 | GPU1 (RTX 2060) in AFR | ✅ `7cf03d13f76f021c` |
+| D3D12HelloFrameBuffering | 967 / 0 | 486 / 486 | 1 / 824 | GPU1 | ✅ `7cf03d13f76f021c` |
+| D3D12HelloConstBuffers | 962 / 0 | 471 / 470 | 1 / 806 | GPU1 | ✅ `3303446397eca34c` |
+| D3D12HelloTexture | 955 / 0 | 482 / 482 | 1 / 843 | GPU1 | ✅ `fc1d2149b6df8c00` |
+| D3D12HelloBundles | 949 / 0 | 475 / 474 | 1 / 837 | GPU1 | ✅ `7cf03d13f76f021c` |
+
+Every sample also ran natively (exit 0). All runs exited normally on window
+close.
+
+Two layer fixes came out of this test:
+1. The **Agility SDK** runtime (`<app>\D3D12\D3D12Core.dll`) calls
+   `CreateDXGIFactory2` from outside System32. Runtime modules are now
+   recognised by name as well as by path.
+2. **Delay-loaded `d3d12.dll`**: the loader binds a delay-load to an
+   already-loaded module with the same name. The layer therefore loads the
+   app-local forwarders before the real System32 DLLs.
+
+## 5. PCIe model (`vyr_model` → `pcie_model.json`)
+
+Generated after the clean re-run. Assumption: target-link bandwidth = measured
+x1 efficiency (81%) × theoretical bandwidth, capped at the chipset uplink
+(PCIe 4.0 x4 ≈ 6.7 GB/s payload) for chipset slots. **ESTIMATED** for x4/x8/x16.
+
+| link | cross-adapter GB/s | 1080p frame copy | 4K frame copy | tag |
+|---|---|---|---|---|
+| PCIe 3.0 x1 | 0.82 | 10.2 ms | 40.5 ms | MEASURED |
+| PCIe 3.0 x4 | 3.2 | 2.6 ms | 10.4 ms | ESTIMATED |
+| PCIe 3.0 x8 | 6.4 | 1.3 ms | 5.2 ms | ESTIMATED |
+| PCIe 3.0 x16 | 6.7 (chipset cap) / 12.8 (CPU slot) | 0.65–1.2 ms | 2.6–4.9 ms | ESTIMATED |

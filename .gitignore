@@ -1,0 +1,21 @@
+# Build outputs
+build/
+*.obj
+*.pdb
+*.ilk
+
+# Third-party code downloaded for testing (Microsoft DirectX-Graphics-Samples,
+# NuGet packages). Fetch it again with the instructions in README.md.
+external/
+
+# Runtime artefacts of the layer and test captures
+vyrgpu.log
+vyrgpu_stats.json
+*.bmp
+bench/results/run_all.log
+
+# Python / editor noise
+__pycache__/
+*.pyc
+.vs/
+.vscode/

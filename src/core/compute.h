@@ -1,0 +1,76 @@
+// VyrGPU - verifiable compute kernels used by the feasibility tests.
+//
+// All kernels operate on raw buffers bound as root UAVs and use grid-stride
+// loops, so the same pipeline can process any range of a logical allocation.
+#pragma once
+
+#include "core/gpu.h"
+
+namespace vyr {
+
+enum class Kernel : int {
+  Fill = 0,      // dst[w] = pattern_word(base + w, seed)
+  Verify,        // counts mismatches vs pattern and accumulates a checksum
+  HashWork,      // compute bound: dst[i] = iterate(mix32, src[i] or index, iters)
+  Axpy,          // memory bound: dst[i] = src[i] * 3 + dst[i] (uint arithmetic)
+  ReduceSum,     // out[0] += sum(src)   (mod 2^32)
+  Count
+};
+
+struct KernelArgs {
+  uint32_t c[8] = {};
+};
+
+class ComputeKernels {
+ public:
+  explicit ComputeKernels(Gpu& gpu);
+
+  // Records the kernel into `list`. u0/u1 are GPU virtual addresses of raw buffers.
+  void dispatch(ID3D12GraphicsCommandList* list, Kernel k, D3D12_GPU_VIRTUAL_ADDRESS u0,
+                D3D12_GPU_VIRTUAL_ADDRESS u1, const KernelArgs& args, uint32_t work_items) const;
+
+  // Convenience wrappers ---------------------------------------------------
+  // nwords must be a multiple of 4.
+  void fill(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS dst, uint64_t nwords, uint64_t base_word,
+            uint32_t seed) const;
+  // result: [0] mismatches, [1] checksum (sum of words mod 2^32)
+  void verify(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS src, D3D12_GPU_VIRTUAL_ADDRESS result,
+              uint64_t nwords, uint64_t base_word, uint32_t seed) const;
+  // If src == 0 the element index (plus base) is used as input.
+  void hash_work(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS dst, D3D12_GPU_VIRTUAL_ADDRESS src,
+                 uint64_t n, uint64_t base_index, uint32_t iters) const;
+  // dst[i] = iterate(dst[i] ^ src[i], iters)
+  void hash_pair(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS dst_inout, D3D12_GPU_VIRTUAL_ADDRESS src,
+                 uint64_t n, uint32_t iters) const;
+  void axpy(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS dst, D3D12_GPU_VIRTUAL_ADDRESS src,
+            uint64_t n) const;
+  void reduce_sum(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS src, D3D12_GPU_VIRTUAL_ADDRESS out,
+                  uint64_t n) const;
+
+  Gpu& gpu() const { return gpu_; }
+
+ private:
+  Gpu& gpu_;
+  ComPtr<ID3D12RootSignature> root_;
+  ComPtr<ID3D12PipelineState> pso_[static_cast<int>(Kernel::Count)];
+};
+
+// CPU reference of the HashWork kernel.
+uint32_t hash_work_ref(uint32_t input, uint32_t iters);
+
+// GPU timestamp helper (direct or compute queue).
+class GpuTimer {
+ public:
+  GpuTimer(Gpu& gpu, Queue& queue, uint32_t max_queries = 256);
+  void stamp(ID3D12GraphicsCommandList* l, uint32_t idx);
+  void resolve(ID3D12GraphicsCommandList* l, uint32_t count);
+  // Seconds between two stamps (call after the list completed).
+  double seconds(uint32_t a, uint32_t b);
+
+ private:
+  ComPtr<ID3D12QueryHeap> heap_;
+  ComPtr<ID3D12Resource> readback_;
+  double freq_;
+};
+
+}  // namespace vyr

@@ -1,0 +1,403 @@
+// VyrGPU layer - virtual D3D12 objects backed by one object per physical GPU.
+#pragma once
+
+#include "vyr_layer.h"
+
+#include <shared_mutex>
+#include <unordered_set>
+
+namespace vyrl {
+
+class VDevice;
+
+// COM base: refcount, QueryInterface over a list of IIDs, ID3D12Object.
+template <class I>
+class VBase : public I {
+ public:
+  virtual ~VBase() = default;
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+    if (!ppv) return E_POINTER;
+    if (riid == IID_IVyrObject || riid == __uuidof(IUnknown) || supports(riid)) {
+      *ppv = static_cast<I*>(this);
+      AddRef();
+      return S_OK;
+    }
+    *ppv = nullptr;
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
+  ULONG STDMETHODCALLTYPE Release() override {
+    ULONG r = --ref_;
+    if (r == 0) delete this;
+    return r;
+  }
+  HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID g, UINT* s, void* d) override { return pd_.get(g, s, d); }
+  HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID g, UINT s, const void* d) override { return pd_.set(g, s, d); }
+  HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID g, const IUnknown* p) override {
+    return pd_.set_interface(g, p);
+  }
+  HRESULT STDMETHODCALLTYPE SetName(LPCWSTR n) override {
+    name_ = n ? n : L"";
+    on_name();
+    return S_OK;
+  }
+
+ protected:
+  virtual bool supports(REFIID riid) = 0;
+  virtual void on_name() {}
+  std::atomic<ULONG> ref_{1};
+  PrivateData pd_;
+  std::wstring name_;
+};
+
+// Device child: keeps the virtual device alive.
+template <class I>
+class VChild : public VBase<I> {
+ public:
+  explicit VChild(VDevice* d);
+  ~VChild() override;
+  HRESULT STDMETHODCALLTYPE GetDevice(REFIID riid, void** ppv) override;
+  VDevice* vdev() const { return dev_; }
+
+ protected:
+  VDevice* dev_;
+};
+
+// Applies the debug name to every physical object as "<name> [gpuN]".
+template <class T>
+void name_all(const std::wstring& n, T* const* objs, int count) {
+  for (int g = 0; g < count; ++g)
+    if (objs[g]) objs[g]->SetName((n + L" [vyr gpu" + std::to_wstring(g) + L"]").c_str());
+}
+
+// ---------------------------------------------------------------------------
+class VResource : public VChild<ID3D12Resource> {
+ public:
+  VResource(VDevice* d, const D3D12_RESOURCE_DESC& desc, const D3D12_HEAP_PROPERTIES& hp, D3D12_HEAP_FLAGS hf);
+  ~VResource() override;
+  void finish_init();  // registers VA, maps CPU-visible memory
+
+  HRESULT STDMETHODCALLTYPE Map(UINT sub, const D3D12_RANGE* read, void** data) override;
+  void STDMETHODCALLTYPE Unmap(UINT sub, const D3D12_RANGE* written) override;
+  D3D12_RESOURCE_DESC STDMETHODCALLTYPE GetDesc() override { return desc_; }
+  D3D12_GPU_VIRTUAL_ADDRESS STDMETHODCALLTYPE GetGPUVirtualAddress() override { return va_[0]; }
+  HRESULT STDMETHODCALLTYPE WriteToSubresource(UINT, const D3D12_BOX*, const void*, UINT, UINT) override;
+  HRESULT STDMETHODCALLTYPE ReadFromSubresource(void*, UINT, UINT, UINT, const D3D12_BOX*) override;
+  HRESULT STDMETHODCALLTYPE GetHeapProperties(D3D12_HEAP_PROPERTIES* p, D3D12_HEAP_FLAGS* f) override;
+
+  // Physical side
+  ComPtr<ID3D12Resource> r[kMaxGpus];
+  D3D12_GPU_VIRTUAL_ADDRESS va_[kMaxGpus] = {};
+  D3D12_RESOURCE_DESC desc_;
+  D3D12_HEAP_PROPERTIES heap_props_;
+  D3D12_HEAP_FLAGS heap_flags_;
+  bool upload_ = false, readback_ = false;
+  void* mapped_[kMaxGpus] = {};
+  uint8_t* shadow_ = nullptr;
+  size_t shadow_size_ = 0;
+  std::atomic<int> last_writer_{-1};
+  bool swapchain_buffer_ = false;
+  // Real swap chain buffer when GPU0 renders into a VyrGPU-owned offscreen
+  // copy (parallel presentation path); null when r[0] is the real buffer.
+  ComPtr<ID3D12Resource> real_bb_;
+
+  // Copies dirty shadow pages (write watch) to every physical copy.
+  uint64_t sync_upload();
+
+ protected:
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(ID3D12Resource) || riid == __uuidof(ID3D12Pageable) ||
+           riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
+  }
+  void on_name() override;
+};
+
+class VHeap : public VChild<ID3D12Heap> {
+ public:
+  using VChild::VChild;
+  ComPtr<ID3D12Heap> h[kMaxGpus];
+  D3D12_HEAP_DESC desc_{};
+  D3D12_HEAP_DESC STDMETHODCALLTYPE GetDesc() override { return desc_; }
+
+ protected:
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(ID3D12Heap) || riid == __uuidof(ID3D12Pageable) || riid == __uuidof(ID3D12DeviceChild) ||
+           riid == __uuidof(ID3D12Object);
+  }
+};
+
+class VDescHeap : public VChild<ID3D12DescriptorHeap> {
+ public:
+  using VChild::VChild;
+  ~VDescHeap() override;
+  ComPtr<ID3D12DescriptorHeap> h[kMaxGpus];
+  D3D12_DESCRIPTOR_HEAP_DESC desc_{};
+  SIZE_T cpu_[kMaxGpus] = {};
+  UINT64 gpu_[kMaxGpus] = {};
+  UINT inc_[kMaxGpus] = {};
+  D3D12_DESCRIPTOR_HEAP_DESC STDMETHODCALLTYPE GetDesc() override { return desc_; }
+  D3D12_CPU_DESCRIPTOR_HANDLE STDMETHODCALLTYPE GetCPUDescriptorHandleForHeapStart() override { return {cpu_[0]}; }
+  D3D12_GPU_DESCRIPTOR_HANDLE STDMETHODCALLTYPE GetGPUDescriptorHandleForHeapStart() override { return {gpu_[0]}; }
+
+ protected:
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(ID3D12DescriptorHeap) || riid == __uuidof(ID3D12Pageable) ||
+           riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
+  }
+};
+
+class VRootSig : public VChild<ID3D12RootSignature> {
+ public:
+  using VChild::VChild;
+  ComPtr<ID3D12RootSignature> r[kMaxGpus];
+
+ protected:
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(ID3D12RootSignature) || riid == __uuidof(ID3D12DeviceChild) ||
+           riid == __uuidof(ID3D12Object);
+  }
+};
+
+class VPipeline : public VChild<ID3D12PipelineState> {
+ public:
+  using VChild::VChild;
+  ComPtr<ID3D12PipelineState> p[kMaxGpus];
+  HRESULT STDMETHODCALLTYPE GetCachedBlob(ID3DBlob** b) override { return p[0]->GetCachedBlob(b); }
+
+ protected:
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(ID3D12PipelineState) || riid == __uuidof(ID3D12Pageable) ||
+           riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
+  }
+};
+
+class VAllocator : public VChild<ID3D12CommandAllocator> {
+ public:
+  using VChild::VChild;
+  ComPtr<ID3D12CommandAllocator> a[kMaxGpus];
+  HRESULT STDMETHODCALLTYPE Reset() override;
+
+ protected:
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(ID3D12CommandAllocator) || riid == __uuidof(ID3D12Pageable) ||
+           riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
+  }
+};
+
+class VQueryHeap : public VChild<ID3D12QueryHeap> {
+ public:
+  using VChild::VChild;
+  ComPtr<ID3D12QueryHeap> q[kMaxGpus];
+
+ protected:
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(ID3D12QueryHeap) || riid == __uuidof(ID3D12Pageable) ||
+           riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
+  }
+};
+
+class VCmdSig : public VChild<ID3D12CommandSignature> {
+ public:
+  using VChild::VChild;
+  ComPtr<ID3D12CommandSignature> s[kMaxGpus];
+
+ protected:
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(ID3D12CommandSignature) || riid == __uuidof(ID3D12Pageable) ||
+           riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
+  }
+};
+
+// Virtual fence: one physical fence per GPU, all advanced in lock step by
+// virtual queue signals; the completed value is the minimum over GPUs.
+class VFence : public VChild<ID3D12Fence> {
+ public:
+  using VChild::VChild;
+  ComPtr<ID3D12Fence> f[kMaxGpus];
+  UINT64 STDMETHODCALLTYPE GetCompletedValue() override;
+  HRESULT STDMETHODCALLTYPE SetEventOnCompletion(UINT64 v, HANDLE e) override;
+  HRESULT STDMETHODCALLTYPE Signal(UINT64 v) override;
+
+ protected:
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(ID3D12Fence) || riid == __uuidof(ID3D12Pageable) || riid == __uuidof(ID3D12DeviceChild) ||
+           riid == __uuidof(ID3D12Object);
+  }
+};
+
+class VSwapChain;
+
+class VQueue : public VChild<ID3D12CommandQueue> {
+ public:
+  VQueue(VDevice* d, const D3D12_COMMAND_QUEUE_DESC& desc);
+  ComPtr<ID3D12CommandQueue> q[kMaxGpus];
+  D3D12_COMMAND_QUEUE_DESC desc_;
+  // Presentation support (set when a swap chain is created on this queue).
+  ComPtr<ID3D12CommandQueue> present_q;  // direct queue on GPU0 owning the real swap chain
+  bool separate_present = false;          // present_q != q[0]: GPU0 renders offscreen
+  ComPtr<ID3D12Fence> progress[kMaxGpus];  // per GPU, signalled on q[g]
+  UINT64 progress_v[kMaxGpus] = {};
+  ComPtr<ID3D12Fence> present_progress;  // on present_q
+  UINT64 present_progress_v = 0;
+  std::mutex mu;
+
+  void STDMETHODCALLTYPE UpdateTileMappings(ID3D12Resource*, UINT, const D3D12_TILED_RESOURCE_COORDINATE*,
+                                            const D3D12_TILE_REGION_SIZE*, ID3D12Heap*, UINT,
+                                            const D3D12_TILE_RANGE_FLAGS*, const UINT*, const UINT*,
+                                            D3D12_TILE_MAPPING_FLAGS) override;
+  void STDMETHODCALLTYPE CopyTileMappings(ID3D12Resource*, const D3D12_TILED_RESOURCE_COORDINATE*, ID3D12Resource*,
+                                          const D3D12_TILED_RESOURCE_COORDINATE*, const D3D12_TILE_REGION_SIZE*,
+                                          D3D12_TILE_MAPPING_FLAGS) override;
+  void STDMETHODCALLTYPE ExecuteCommandLists(UINT n, ID3D12CommandList* const* lists) override;
+  void STDMETHODCALLTYPE SetMarker(UINT m, const void* d, UINT s) override;
+  void STDMETHODCALLTYPE BeginEvent(UINT m, const void* d, UINT s) override;
+  void STDMETHODCALLTYPE EndEvent() override;
+  HRESULT STDMETHODCALLTYPE Signal(ID3D12Fence* f, UINT64 v) override;
+  HRESULT STDMETHODCALLTYPE Wait(ID3D12Fence* f, UINT64 v) override;
+  HRESULT STDMETHODCALLTYPE GetTimestampFrequency(UINT64* f) override { return q[0]->GetTimestampFrequency(f); }
+  HRESULT STDMETHODCALLTYPE GetClockCalibration(UINT64* g, UINT64* c) override { return q[0]->GetClockCalibration(g, c); }
+  D3D12_COMMAND_QUEUE_DESC STDMETHODCALLTYPE GetDesc() override { return desc_; }
+
+  void enable_presentation();
+
+ protected:
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(ID3D12CommandQueue) || riid == __uuidof(ID3D12Pageable) ||
+           riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
+  }
+  void on_name() override;
+};
+
+// ---------------------------------------------------------------------------
+class VDevice : public VBase<ID3D12Device> {
+ public:
+  explicit VDevice(std::vector<ComPtr<ID3D12Device>> devs);
+  ~VDevice() override;
+
+  int n() const { return n_; }
+  ID3D12Device* d(int g) const { return dev_[g].Get(); }
+
+  // ---- translation ------------------------------------------------------
+  void register_va(VResource* r);
+  void unregister_va(VResource* r);
+  D3D12_GPU_VIRTUAL_ADDRESS xlate_va(D3D12_GPU_VIRTUAL_ADDRESS va0, int g);
+  void register_heap(VDescHeap* h);
+  void unregister_heap(VDescHeap* h);
+  D3D12_CPU_DESCRIPTOR_HANDLE xlate_cpu(D3D12_CPU_DESCRIPTOR_HANDLE h0, int g);
+  D3D12_GPU_DESCRIPTOR_HANDLE xlate_gpu(D3D12_GPU_DESCRIPTOR_HANDLE h0, int g);
+
+  // ---- upload shadows -----------------------------------------------------
+  void register_upload(VResource* r);
+  void unregister_upload(VResource* r);
+  void sync_uploads();
+
+  // ---- frame scheduling ---------------------------------------------------
+  // Bitmask of physical GPUs that execute the next submission.
+  uint32_t targets();
+  int frame_gpu();
+  void advance_frame(int gpu_used);
+  bool presented_once() const { return presented_once_; }
+  uint64_t frame() const { return frame_; }
+
+  // ---- ID3D12Device -------------------------------------------------------
+  UINT STDMETHODCALLTYPE GetNodeCount() override { return 1; }
+  HRESULT STDMETHODCALLTYPE CreateCommandQueue(const D3D12_COMMAND_QUEUE_DESC*, REFIID, void**) override;
+  HRESULT STDMETHODCALLTYPE CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE, REFIID, void**) override;
+  HRESULT STDMETHODCALLTYPE CreateGraphicsPipelineState(const D3D12_GRAPHICS_PIPELINE_STATE_DESC*, REFIID, void**) override;
+  HRESULT STDMETHODCALLTYPE CreateComputePipelineState(const D3D12_COMPUTE_PIPELINE_STATE_DESC*, REFIID, void**) override;
+  HRESULT STDMETHODCALLTYPE CreateCommandList(UINT, D3D12_COMMAND_LIST_TYPE, ID3D12CommandAllocator*,
+                                              ID3D12PipelineState*, REFIID, void**) override;
+  HRESULT STDMETHODCALLTYPE CheckFeatureSupport(D3D12_FEATURE, void*, UINT) override;
+  HRESULT STDMETHODCALLTYPE CreateDescriptorHeap(const D3D12_DESCRIPTOR_HEAP_DESC*, REFIID, void**) override;
+  UINT STDMETHODCALLTYPE GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE t) override {
+    return dev_[0]->GetDescriptorHandleIncrementSize(t);
+  }
+  HRESULT STDMETHODCALLTYPE CreateRootSignature(UINT, const void*, SIZE_T, REFIID, void**) override;
+  void STDMETHODCALLTYPE CreateConstantBufferView(const D3D12_CONSTANT_BUFFER_VIEW_DESC*, D3D12_CPU_DESCRIPTOR_HANDLE) override;
+  void STDMETHODCALLTYPE CreateShaderResourceView(ID3D12Resource*, const D3D12_SHADER_RESOURCE_VIEW_DESC*,
+                                                  D3D12_CPU_DESCRIPTOR_HANDLE) override;
+  void STDMETHODCALLTYPE CreateUnorderedAccessView(ID3D12Resource*, ID3D12Resource*, const D3D12_UNORDERED_ACCESS_VIEW_DESC*,
+                                                   D3D12_CPU_DESCRIPTOR_HANDLE) override;
+  void STDMETHODCALLTYPE CreateRenderTargetView(ID3D12Resource*, const D3D12_RENDER_TARGET_VIEW_DESC*,
+                                                D3D12_CPU_DESCRIPTOR_HANDLE) override;
+  void STDMETHODCALLTYPE CreateDepthStencilView(ID3D12Resource*, const D3D12_DEPTH_STENCIL_VIEW_DESC*,
+                                                D3D12_CPU_DESCRIPTOR_HANDLE) override;
+  void STDMETHODCALLTYPE CreateSampler(const D3D12_SAMPLER_DESC*, D3D12_CPU_DESCRIPTOR_HANDLE) override;
+  void STDMETHODCALLTYPE CopyDescriptors(UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*, const UINT*, UINT,
+                                         const D3D12_CPU_DESCRIPTOR_HANDLE*, const UINT*, D3D12_DESCRIPTOR_HEAP_TYPE) override;
+  void STDMETHODCALLTYPE CopyDescriptorsSimple(UINT, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_CPU_DESCRIPTOR_HANDLE,
+                                               D3D12_DESCRIPTOR_HEAP_TYPE) override;
+  D3D12_RESOURCE_ALLOCATION_INFO STDMETHODCALLTYPE GetResourceAllocationInfo(UINT, UINT, const D3D12_RESOURCE_DESC*) override;
+  D3D12_HEAP_PROPERTIES STDMETHODCALLTYPE GetCustomHeapProperties(UINT, D3D12_HEAP_TYPE) override;
+  HRESULT STDMETHODCALLTYPE CreateCommittedResource(const D3D12_HEAP_PROPERTIES*, D3D12_HEAP_FLAGS, const D3D12_RESOURCE_DESC*,
+                                                    D3D12_RESOURCE_STATES, const D3D12_CLEAR_VALUE*, REFIID, void**) override;
+  HRESULT STDMETHODCALLTYPE CreateHeap(const D3D12_HEAP_DESC*, REFIID, void**) override;
+  HRESULT STDMETHODCALLTYPE CreatePlacedResource(ID3D12Heap*, UINT64, const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES,
+                                                 const D3D12_CLEAR_VALUE*, REFIID, void**) override;
+  HRESULT STDMETHODCALLTYPE CreateReservedResource(const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES, const D3D12_CLEAR_VALUE*,
+                                                   REFIID, void**) override;
+  HRESULT STDMETHODCALLTYPE CreateSharedHandle(ID3D12DeviceChild*, const SECURITY_ATTRIBUTES*, DWORD, LPCWSTR, HANDLE*) override;
+  HRESULT STDMETHODCALLTYPE OpenSharedHandle(HANDLE, REFIID, void**) override;
+  HRESULT STDMETHODCALLTYPE OpenSharedHandleByName(LPCWSTR, DWORD, HANDLE*) override;
+  HRESULT STDMETHODCALLTYPE MakeResident(UINT, ID3D12Pageable* const*) override;
+  HRESULT STDMETHODCALLTYPE Evict(UINT, ID3D12Pageable* const*) override;
+  HRESULT STDMETHODCALLTYPE CreateFence(UINT64, D3D12_FENCE_FLAGS, REFIID, void**) override;
+  HRESULT STDMETHODCALLTYPE GetDeviceRemovedReason() override;
+  void STDMETHODCALLTYPE GetCopyableFootprints(const D3D12_RESOURCE_DESC*, UINT, UINT, UINT64,
+                                               D3D12_PLACED_SUBRESOURCE_FOOTPRINT*, UINT*, UINT64*, UINT64*) override;
+  HRESULT STDMETHODCALLTYPE CreateQueryHeap(const D3D12_QUERY_HEAP_DESC*, REFIID, void**) override;
+  HRESULT STDMETHODCALLTYPE SetStablePowerState(BOOL) override;
+  HRESULT STDMETHODCALLTYPE CreateCommandSignature(const D3D12_COMMAND_SIGNATURE_DESC*, ID3D12RootSignature*, REFIID,
+                                                   void**) override;
+  void STDMETHODCALLTYPE GetResourceTiling(ID3D12Resource*, UINT*, D3D12_PACKED_MIP_INFO*, D3D12_TILE_SHAPE*, UINT*, UINT,
+                                           D3D12_SUBRESOURCE_TILING*) override;
+  LUID STDMETHODCALLTYPE GetAdapterLuid() override;
+
+  // Logs removal reason and DRED data (breadcrumbs, page fault) per GPU.
+  void report_removal(const char* where);
+
+  // Creates the GPU-g copy of a swap chain back buffer (GPU0 uses the real one).
+  VResource* wrap_backbuffer(ComPtr<ID3D12Resource> real, bool offscreen_gpu0);
+
+ protected:
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(ID3D12Device) || riid == __uuidof(ID3D12Object);
+  }
+
+ private:
+  int n_;
+  std::vector<ComPtr<ID3D12Device>> dev_;
+  std::shared_mutex va_mu_, heap_mu_;
+  std::map<UINT64, VResource*> va_map_;
+  std::map<SIZE_T, VDescHeap*> cpu_map_;
+  std::map<UINT64, VDescHeap*> gpu_map_;
+  std::mutex upload_mu_;
+  std::unordered_set<VResource*> uploads_;
+  std::atomic<uint64_t> frame_{0};
+  std::atomic<bool> presented_once_{false};
+  std::atomic<uint32_t> logged_unsupported_{0};
+};
+
+// Unwrap helpers (application objects are always VyrGPU wrappers).
+template <class V, class I>
+inline V* V_(I* p) {
+  return static_cast<V*>(p);
+}
+
+// ---------------------------------------------------------------------------
+template <class I>
+VChild<I>::VChild(VDevice* d) : dev_(d) {
+  dev_->AddRef();
+}
+template <class I>
+VChild<I>::~VChild() {
+  dev_->Release();
+}
+template <class I>
+HRESULT VChild<I>::GetDevice(REFIID riid, void** ppv) {
+  return dev_->QueryInterface(riid, ppv);
+}
+
+HRESULT create_vdevice(IUnknown* vadapter, D3D_FEATURE_LEVEL fl, REFIID riid, void** ppv);
+
+}  // namespace vyrl

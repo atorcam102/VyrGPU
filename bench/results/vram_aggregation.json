@@ -1,0 +1,455 @@
+{
+  "physical_aggregate_bytes": 23016243200,
+  "gpus": [
+    {
+      "name": "NVIDIA GeForce RTX 5070 Ti",
+      "dedicated_vram_bytes": 16771973120,
+      "local_budget_bytes": 15966666752,
+      "local_usage_idle_bytes": 20414464
+    },
+    {
+      "name": "NVIDIA GeForce RTX 2060",
+      "dedicated_vram_bytes": 6244270080,
+      "local_budget_bytes": 5438963712,
+      "local_usage_idle_bytes": 16310272
+    }
+  ],
+  "system_ram_available_bytes": 3097305088,
+  "policy": "fill",
+  "runs": [
+    {
+      "target": "max",
+      "target_bytes": 20669530112,
+      "attempt": 0,
+      "placement_limits_bytes": [
+        15569256448,
+        5100273664
+      ],
+      "status": "pass_data_but_not_all_vram",
+      "logical_base": 0,
+      "memory": {
+        "physical_aggregate_bytes": 23016243200,
+        "virtual_accessible_bytes": 20669530112,
+        "allocated_bytes": 20669530112,
+        "resident_vram_bytes": 20132659200,
+        "replicated_bytes": 0,
+        "paged_to_ram_bytes": 536870912,
+        "resident_exceeds_primary_physical_vram": true,
+        "process_commit_delta_bytes": 20713725952,
+        "process_working_set_delta_bytes": 544616448,
+        "system_available_ram_delta_bytes": -549859328,
+        "exceeds_primary_physical_vram": true
+      },
+      "per_gpu": [
+        {
+          "gpu": 0,
+          "name": "NVIDIA GeForce RTX 5070 Ti",
+          "pages": 58,
+          "allocated_bytes": 15569256448,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 15569321984,
+          "nonlocal_usage_delta_bytes": 3538944,
+          "local_usage_bytes": 15589736448,
+          "local_budget_bytes": 15728795648,
+          "first_pass_page_read_GBps_min": 7.96033,
+          "page_read_GBps_min": 36.1873,
+          "page_read_GBps_avg": 759.191,
+          "page_read_GBps_max": 798.991,
+          "pcie_link_GBps": 63.0154,
+          "all_pages_vram_resident": false,
+          "demoted_bytes_detected_by_bandwidth": 536870912
+        },
+        {
+          "gpu": 1,
+          "name": "NVIDIA GeForce RTX 2060",
+          "pages": 19,
+          "allocated_bytes": 5100273664,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 5100273664,
+          "nonlocal_usage_delta_bytes": 3555328,
+          "local_usage_bytes": 5116583936,
+          "local_budget_bytes": 5438963712,
+          "first_pass_page_read_GBps_min": 33.5864,
+          "page_read_GBps_min": 33.5891,
+          "page_read_GBps_avg": 35.1702,
+          "page_read_GBps_max": 59.2843,
+          "pcie_link_GBps": 0.984615,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        }
+      ],
+      "gpu_verify_errors": 0,
+      "host_spot_check_errors": 0,
+      "host_spot_check_bytes": 80740352,
+      "time_alloc_s": 0.46604,
+      "time_fill_verify_s": 3.45623,
+      "time_verify2_s": 0.186436,
+      "time_spot_s": 0.101223
+    },
+    {
+      "target": "max",
+      "target_bytes": 19864223744,
+      "attempt": 1,
+      "placement_limits_bytes": [
+        14763950080,
+        5100273664
+      ],
+      "status": "pass",
+      "logical_base": 0,
+      "memory": {
+        "physical_aggregate_bytes": 23016243200,
+        "virtual_accessible_bytes": 19864223744,
+        "allocated_bytes": 19864223744,
+        "resident_vram_bytes": 19864223744,
+        "replicated_bytes": 0,
+        "paged_to_ram_bytes": 0,
+        "resident_exceeds_primary_physical_vram": true,
+        "process_commit_delta_bytes": 19903279104,
+        "process_working_set_delta_bytes": 65536,
+        "system_available_ram_delta_bytes": -47919104,
+        "exceeds_primary_physical_vram": true
+      },
+      "per_gpu": [
+        {
+          "gpu": 0,
+          "name": "NVIDIA GeForce RTX 5070 Ti",
+          "pages": 55,
+          "allocated_bytes": 14763950080,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 14763950080,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 14784430080,
+          "local_budget_bytes": 15748489216,
+          "first_pass_page_read_GBps_min": 754.711,
+          "page_read_GBps_min": 552.209,
+          "page_read_GBps_avg": 787.315,
+          "page_read_GBps_max": 799.143,
+          "pcie_link_GBps": 63.0154,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        },
+        {
+          "gpu": 1,
+          "name": "NVIDIA GeForce RTX 2060",
+          "pages": 19,
+          "allocated_bytes": 5100273664,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 5100273664,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 5116583936,
+          "local_budget_bytes": 5438963712,
+          "first_pass_page_read_GBps_min": 296.533,
+          "page_read_GBps_min": 296.354,
+          "page_read_GBps_avg": 297.912,
+          "page_read_GBps_max": 298.569,
+          "pcie_link_GBps": 0.984615,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        }
+      ],
+      "gpu_verify_errors": 0,
+      "host_spot_check_errors": 0,
+      "host_spot_check_bytes": 77594624,
+      "time_alloc_s": 0.396361,
+      "time_fill_verify_s": 0.0732239,
+      "time_verify2_s": 0.03843,
+      "time_spot_s": 0.0940953
+    },
+    {
+      "target": "12",
+      "target_bytes": 12884901888,
+      "attempt": 1,
+      "placement_limits_bytes": [
+        14763950080,
+        5100273664
+      ],
+      "status": "pass",
+      "logical_base": 0,
+      "memory": {
+        "physical_aggregate_bytes": 23016243200,
+        "virtual_accessible_bytes": 12884901888,
+        "allocated_bytes": 12884901888,
+        "resident_vram_bytes": 12884901888,
+        "replicated_bytes": 0,
+        "paged_to_ram_bytes": 0,
+        "resident_exceeds_primary_physical_vram": false,
+        "process_commit_delta_bytes": 12910297088,
+        "process_working_set_delta_bytes": 65536,
+        "system_available_ram_delta_bytes": -14987264,
+        "exceeds_primary_physical_vram": false
+      },
+      "per_gpu": [
+        {
+          "gpu": 0,
+          "name": "NVIDIA GeForce RTX 5070 Ti",
+          "pages": 48,
+          "allocated_bytes": 12884901888,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 12884901888,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 12905381888,
+          "local_budget_bytes": 15729516544,
+          "first_pass_page_read_GBps_min": 506.406,
+          "page_read_GBps_min": 527.718,
+          "page_read_GBps_avg": 787.68,
+          "page_read_GBps_max": 797.548,
+          "pcie_link_GBps": 63.0154,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        },
+        {
+          "gpu": 1,
+          "name": "NVIDIA GeForce RTX 2060",
+          "pages": 0,
+          "allocated_bytes": 0,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 0,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 16310272,
+          "local_budget_bytes": 5438963712,
+          "first_pass_page_read_GBps_min": 0,
+          "page_read_GBps_min": 0,
+          "page_read_GBps_avg": 0,
+          "page_read_GBps_max": 0,
+          "pcie_link_GBps": 0.984615,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        }
+      ],
+      "gpu_verify_errors": 0,
+      "host_spot_check_errors": 0,
+      "host_spot_check_bytes": 50331648,
+      "time_alloc_s": 0.198116,
+      "time_fill_verify_s": 0.0338293,
+      "time_verify2_s": 0.0180786,
+      "time_spot_s": 0.0440786
+    },
+    {
+      "target": "16",
+      "target_bytes": 17179869184,
+      "attempt": 1,
+      "placement_limits_bytes": [
+        14763950080,
+        5100273664
+      ],
+      "status": "pass",
+      "logical_base": 0,
+      "memory": {
+        "physical_aggregate_bytes": 23016243200,
+        "virtual_accessible_bytes": 17179869184,
+        "allocated_bytes": 17179869184,
+        "resident_vram_bytes": 17179869184,
+        "replicated_bytes": 0,
+        "paged_to_ram_bytes": 0,
+        "resident_exceeds_primary_physical_vram": true,
+        "process_commit_delta_bytes": 17213669376,
+        "process_working_set_delta_bytes": 225280,
+        "system_available_ram_delta_bytes": -34275328,
+        "exceeds_primary_physical_vram": true
+      },
+      "per_gpu": [
+        {
+          "gpu": 0,
+          "name": "NVIDIA GeForce RTX 5070 Ti",
+          "pages": 55,
+          "allocated_bytes": 14763950080,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 14763950080,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 14784430080,
+          "local_budget_bytes": 15717916672,
+          "first_pass_page_read_GBps_min": 515.936,
+          "page_read_GBps_min": 527.619,
+          "page_read_GBps_avg": 787.172,
+          "page_read_GBps_max": 797.927,
+          "pcie_link_GBps": 63.0154,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        },
+        {
+          "gpu": 1,
+          "name": "NVIDIA GeForce RTX 2060",
+          "pages": 9,
+          "allocated_bytes": 2415919104,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 2415919104,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 2432229376,
+          "local_budget_bytes": 5438963712,
+          "first_pass_page_read_GBps_min": 296.7,
+          "page_read_GBps_min": 297.015,
+          "page_read_GBps_avg": 298.183,
+          "page_read_GBps_max": 299.251,
+          "pcie_link_GBps": 0.984615,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        }
+      ],
+      "gpu_verify_errors": 0,
+      "host_spot_check_errors": 0,
+      "host_spot_check_bytes": 67108864,
+      "time_alloc_s": 0.282577,
+      "time_fill_verify_s": 0.0546191,
+      "time_verify2_s": 0.0288586,
+      "time_spot_s": 0.0705327
+    },
+    {
+      "target": "17",
+      "target_bytes": 18253611008,
+      "attempt": 1,
+      "placement_limits_bytes": [
+        14763950080,
+        5100273664
+      ],
+      "status": "pass",
+      "logical_base": 0,
+      "memory": {
+        "physical_aggregate_bytes": 23016243200,
+        "virtual_accessible_bytes": 18253611008,
+        "allocated_bytes": 18253611008,
+        "resident_vram_bytes": 18253611008,
+        "replicated_bytes": 0,
+        "paged_to_ram_bytes": 0,
+        "resident_exceeds_primary_physical_vram": true,
+        "process_commit_delta_bytes": 18289512448,
+        "process_working_set_delta_bytes": 69632,
+        "system_available_ram_delta_bytes": -32038912,
+        "exceeds_primary_physical_vram": true
+      },
+      "per_gpu": [
+        {
+          "gpu": 0,
+          "name": "NVIDIA GeForce RTX 5070 Ti",
+          "pages": 55,
+          "allocated_bytes": 14763950080,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 14763950080,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 14784430080,
+          "local_budget_bytes": 15741476864,
+          "first_pass_page_read_GBps_min": 518.969,
+          "page_read_GBps_min": 525.339,
+          "page_read_GBps_avg": 786.732,
+          "page_read_GBps_max": 798.611,
+          "pcie_link_GBps": 63.0154,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        },
+        {
+          "gpu": 1,
+          "name": "NVIDIA GeForce RTX 2060",
+          "pages": 13,
+          "allocated_bytes": 3489660928,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 3489660928,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 3505971200,
+          "local_budget_bytes": 5438963712,
+          "first_pass_page_read_GBps_min": 295.874,
+          "page_read_GBps_min": 297.11,
+          "page_read_GBps_avg": 298.462,
+          "page_read_GBps_max": 299.07,
+          "pcie_link_GBps": 0.984615,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        }
+      ],
+      "gpu_verify_errors": 0,
+      "host_spot_check_errors": 0,
+      "host_spot_check_bytes": 71303168,
+      "time_alloc_s": 0.315814,
+      "time_fill_verify_s": 0.0622849,
+      "time_verify2_s": 0.0324172,
+      "time_spot_s": 0.0838614
+    },
+    {
+      "target": "18",
+      "target_bytes": 19327352832,
+      "attempt": 1,
+      "placement_limits_bytes": [
+        14763950080,
+        5100273664
+      ],
+      "status": "pass",
+      "logical_base": 0,
+      "memory": {
+        "physical_aggregate_bytes": 23016243200,
+        "virtual_accessible_bytes": 19327352832,
+        "allocated_bytes": 19327352832,
+        "resident_vram_bytes": 19327352832,
+        "replicated_bytes": 0,
+        "paged_to_ram_bytes": 0,
+        "resident_exceeds_primary_physical_vram": true,
+        "process_commit_delta_bytes": 19365355520,
+        "process_working_set_delta_bytes": 73728,
+        "system_available_ram_delta_bytes": -32571392,
+        "exceeds_primary_physical_vram": true
+      },
+      "per_gpu": [
+        {
+          "gpu": 0,
+          "name": "NVIDIA GeForce RTX 5070 Ti",
+          "pages": 55,
+          "allocated_bytes": 14763950080,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 14763950080,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 14784430080,
+          "local_budget_bytes": 15735808000,
+          "first_pass_page_read_GBps_min": 743.935,
+          "page_read_GBps_min": 526.691,
+          "page_read_GBps_avg": 786.763,
+          "page_read_GBps_max": 797.396,
+          "pcie_link_GBps": 63.0154,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        },
+        {
+          "gpu": 1,
+          "name": "NVIDIA GeForce RTX 2060",
+          "pages": 17,
+          "allocated_bytes": 4563402752,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 4563402752,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 4579713024,
+          "local_budget_bytes": 5438963712,
+          "first_pass_page_read_GBps_min": 296.375,
+          "page_read_GBps_min": 295.926,
+          "page_read_GBps_avg": 298.235,
+          "page_read_GBps_max": 299.07,
+          "pcie_link_GBps": 0.984615,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        }
+      ],
+      "gpu_verify_errors": 0,
+      "host_spot_check_errors": 0,
+      "host_spot_check_bytes": 75497472,
+      "time_alloc_s": 0.34562,
+      "time_fill_verify_s": 0.0693769,
+      "time_verify2_s": 0.0365264,
+      "time_spot_s": 0.0900927
+    },
+    {
+      "target": "19",
+      "target_bytes": 20401094656,
+      "attempt": 1,
+      "placement_limits_bytes": [
+        14763950080,
+        5100273664
+      ],
+      "status": "skipped_exceeds_capacity"
+    },
+    {
+      "target": "20",
+      "target_bytes": 21474836480,
+      "attempt": 1,
+      "placement_limits_bytes": [
+        14763950080,
+        5100273664
+      ],
+      "status": "skipped_exceeds_capacity"
+    }
+  ]
+}

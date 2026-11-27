@@ -1,0 +1,57 @@
+# VyrGPU roadmap
+
+Goal: **VyrGPU Virtual Graphics Adapter**, one logical, accelerated graphics
+adapter that unmodified Windows applications use and that is backed by
+several physical GPUs.
+
+Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued · ❌ blocked (reason given)
+
+> Starting point (2026-11-27): no previous VyrGPU code or benchmark results
+> existed on this machine (`D:\VryGPU` was empty), so everything below was
+> built from scratch in this iteration.
+
+## Phase 1 – Platform discovery and transfer model ✅
+- ✅ Vendor-neutral PCIe gen/width (PnP), live link (NVML), upstream topology, UMA filtering
+- ✅ Measured H2D/D2H (true system memory), local, kernel-read, duplex, cross-adapter, CPU-staged
+- ✅ Linear cost model per path; `topology.json`
+- ✅ Direct GPU↔GPU capability: none (CUDA P2P = 0, CrossNodeSharingTier 0)
+- ✅ Power-state discovery: idle link downshift, 300 ms ramp-up
+- ✅ Benchmark hygiene: refuse to measure while another process loads a GPU
+
+## Phase 2 – Real VRAM aggregation ✅
+- ✅ Logical address space over pages on any GPU (fill / proportional / interleave)
+- ✅ 12/16/17/18 GiB and auto-calibrated maximum 18.5 GiB fully resident and verified
+- ✅ Residency proof by on-GPU bandwidth; overcommit classification (20 GiB → 19.25 resident + 0.75 RAM)
+- 🟡 Replication API exists (`LogicalSpace::replicate`), not yet benchmarked
+- ⏳ Migration of hot pages, eviction policy driven by DXGI budget notifications
+
+## Phase 3 – Aggregated processing 🟡
+- ✅ Verifiable kernels and pipelined per-GPU executor (copy / compute / direct queues)
+- ✅ Strategies: single, equal, proportional, greedy dynamic, guarded dynamic, bandwidth-aware, dependency-aware
+- ✅ Measured: +19% for compute-bound resident work; scheduler correctly avoids the 2060 for transfer-bound work
+- ⏳ Run v2 (adaptive chunking, fill model, halo DAG) queued in `tests/run_all_when_idle.py`
+- ⏳ Online cost re-estimation in the guarded queue (currently model-seeded)
+
+## Phase 4 – Transparent virtual GPU 🟡 (strategic)
+- ✅ Research: WDDM/UMD/KMD, DXGI, multi-adapter, IDD, GPU-P (`docs/VIRTUAL_ADAPTER_RESEARCH.md`)
+- ✅ User-mode layer: app-local `dxgi.dll` + `d3d12.dll` → `vyrgpu.dll`, real DLLs untouched
+- ✅ "VyrGPU Virtual Graphics Adapter" in application DXGI enumeration (21950 MiB, own LUID)
+- ✅ Mirrored D3D12 device: resources, descriptors, PSOs, fences, queues on both GPUs
+- ✅ AFR / broadcast / primary execution; cross-adapter frame compositing; parallel present queue
+- ✅ Unmodified D3D12 program rendered by both GPUs, pixel-identical to native
+- ✅ Proof with Microsoft's official DirectX-Graphics-Samples, unmodified: 5 HelloWorld samples (Agility SDK 1.618, delay-loaded d3d12) rendered alternately by both GPUs, identical frames in every mode
+- ⏳ Interfaces `ID3D12Device1..N`, `ID3D12GraphicsCommandList1..N` (needed by real engines)
+- ⏳ Deferred command stream: record once, replay only on the executing GPU (removes the duplicated CPU recording)
+- ⏳ Inter-frame dependency tracking for AFR (copy resources written in frame N to the other GPU when read later)
+- ⏳ Split-frame / per-pass distribution (non-AFR) using the scheduler's cost model
+- ❌ System-wide enumeration as a WDDM adapter: needs a render-only KMD + UMD and **Microsoft kernel driver signing** (test-signing would disable a Windows security mechanism; not allowed)
+
+## Phase 5 – Bottleneck evaluation 🟡
+- ✅ `vyr_model`: link table, compute projections, AFR projections, overhead decomposition
+- ⏳ Final numbers after the idle re-run (`pcie_model.json`)
+
+## Hardware-dependent items
+- The 2060's x1 link (0.8 GB/s) bounds transfer-heavy work and frame compositing.
+  The PCIe 4.0 x4 chipset slot would give ≈4× (ESTIMATED).
+- No peer-to-peer DMA between the GPUs on this platform: every cross-GPU byte
+  goes through system RAM.

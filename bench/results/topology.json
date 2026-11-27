@@ -1,0 +1,426 @@
+{
+  "gpus": [
+    {
+      "index": 0,
+      "name": "NVIDIA GeForce RTX 5070 Ti",
+      "dedicated_vram_bytes": 16771973120,
+      "pcie": {
+        "valid": true,
+        "bus": 1,
+        "device": 0,
+        "function": 0,
+        "gen_current": 5,
+        "gen_max": 5,
+        "width_current": 16,
+        "width_max": 16,
+        "theoretical_GBps_current": 63.0154,
+        "theoretical_GBps_max": 63.0154,
+        "instance_id": "PCI\\VEN_10DE&DEV_2C05&SUBSYS_143D196E&REV_A1\\509F4B41B22DB04800",
+        "upstream": [
+          "Puerto raíz PCI Express [PCI\\VEN_1022&DEV_14DB&SUBSYS_14531022&REV_00\\3&11583659&0&09]",
+          "Complejo raíz PCI Express [ACPI\\PNP0A08\\0]"
+        ],
+        "live_gen": 5,
+        "live_width": 16,
+        "live_source": "NVML",
+        "theoretical_GBps_effective": 63.0154,
+        "h2d_efficiency": 0.62162,
+        "d2h_efficiency": 0.602103
+      },
+      "upload_heap_local_delta_bytes": 268435456,
+      "upload_heap_copy_GBps": 127.869,
+      "h2d": {
+        "latency_us": 52.4,
+        "bandwidth_GBps": 39.1716
+      },
+      "d2h": {
+        "latency_us": 44.9,
+        "bandwidth_GBps": 37.9418
+      },
+      "local_copy_GBps": 128.205,
+      "duplex_factor": 1.59832,
+      "kernel_read_GBps": 762.462,
+      "h2d_samples": [
+        {
+          "bytes": 4096,
+          "ms": 0.0524,
+          "GBps": 0.0781679
+        },
+        {
+          "bytes": 65536,
+          "ms": 0.0472,
+          "GBps": 1.38847
+        },
+        {
+          "bytes": 1048576,
+          "ms": 0.0943,
+          "GBps": 11.1196
+        },
+        {
+          "bytes": 8388608,
+          "ms": 0.2754,
+          "GBps": 30.4597
+        },
+        {
+          "bytes": 67108864,
+          "ms": 1.8613,
+          "GBps": 36.0548
+        },
+        {
+          "bytes": 268435456,
+          "ms": 7.0009,
+          "GBps": 38.343
+        }
+      ],
+      "d2h_samples": [
+        {
+          "bytes": 4096,
+          "ms": 0.0449,
+          "GBps": 0.0912249
+        },
+        {
+          "bytes": 65536,
+          "ms": 0.0471,
+          "GBps": 1.39142
+        },
+        {
+          "bytes": 1048576,
+          "ms": 0.0765,
+          "GBps": 13.7069
+        },
+        {
+          "bytes": 8388608,
+          "ms": 0.2712,
+          "GBps": 30.9314
+        },
+        {
+          "bytes": 67108864,
+          "ms": 1.9409,
+          "GBps": 34.5762
+        },
+        {
+          "bytes": 268435456,
+          "ms": 7.2471,
+          "GBps": 37.0404
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "name": "NVIDIA GeForce RTX 2060",
+      "dedicated_vram_bytes": 6244270080,
+      "pcie": {
+        "valid": true,
+        "bus": 8,
+        "device": 0,
+        "function": 0,
+        "gen_current": 1,
+        "gen_max": 3,
+        "width_current": 1,
+        "width_max": 16,
+        "theoretical_GBps_current": 0.25,
+        "theoretical_GBps_max": 15.7538,
+        "instance_id": "PCI\\VEN_10DE&DEV_1F08&SUBSYS_86F01043&REV_A1\\6&10D1BF63&0&00200011",
+        "upstream": [
+          "Puerto del conmutador de canal de bajada PCI Express [PCI\\VEN_1022&DEV_43F5&SUBSYS_33281B21&REV_01\\5&2B8B9E2F&0&200011]",
+          "Puerto del conmutador de canal de subida PCI Express [PCI\\VEN_1022&DEV_43F4&SUBSYS_33281B21&REV_01\\4&2C14E217&0&0011]",
+          "Puerto raíz PCI Express [PCI\\VEN_1022&DEV_14DB&SUBSYS_14531022&REV_00\\3&11583659&0&11]",
+          "Complejo raíz PCI Express [ACPI\\PNP0A08\\0]"
+        ],
+        "live_gen": 3,
+        "live_width": 1,
+        "live_source": "NVML",
+        "theoretical_GBps_effective": 0.984615,
+        "h2d_efficiency": 0.808347,
+        "d2h_efficiency": 0.858018
+      },
+      "upload_heap_local_delta_bytes": 0,
+      "upload_heap_copy_GBps": 0.795813,
+      "h2d": {
+        "latency_us": 88.5,
+        "bandwidth_GBps": 0.79591
+      },
+      "d2h": {
+        "latency_us": 72.4,
+        "bandwidth_GBps": 0.844817
+      },
+      "local_copy_GBps": 54.5589,
+      "duplex_factor": 1.22082,
+      "kernel_read_GBps": 295.207,
+      "h2d_samples": [
+        {
+          "bytes": 4096,
+          "ms": 0.0885,
+          "GBps": 0.0462825
+        },
+        {
+          "bytes": 65536,
+          "ms": 0.1593,
+          "GBps": 0.4114
+        },
+        {
+          "bytes": 1048576,
+          "ms": 1.4097,
+          "GBps": 0.743829
+        },
+        {
+          "bytes": 8388608,
+          "ms": 10.6326,
+          "GBps": 0.788952
+        },
+        {
+          "bytes": 67108864,
+          "ms": 84.4053,
+          "GBps": 0.795079
+        },
+        {
+          "bytes": 268435456,
+          "ms": 337.357,
+          "GBps": 0.795702
+        }
+      ],
+      "d2h_samples": [
+        {
+          "bytes": 4096,
+          "ms": 0.0724,
+          "GBps": 0.0565746
+        },
+        {
+          "bytes": 65536,
+          "ms": 0.1298,
+          "GBps": 0.5049
+        },
+        {
+          "bytes": 1048576,
+          "ms": 1.3283,
+          "GBps": 0.789412
+        },
+        {
+          "bytes": 8388608,
+          "ms": 10.0215,
+          "GBps": 0.837061
+        },
+        {
+          "bytes": 67108864,
+          "ms": 79.5258,
+          "GBps": 0.843863
+        },
+        {
+          "bytes": 268435456,
+          "ms": 317.834,
+          "GBps": 0.844579
+        }
+      ]
+    }
+  ],
+  "pairs": [
+    {
+      "src": 0,
+      "dst": 1,
+      "cross_adapter": {
+        "latency_us": 193.9,
+        "bandwidth_GBps": 0.795492
+      },
+      "cpu_staged": {
+        "latency_us": 165.8,
+        "bandwidth_GBps": 0.633969
+      },
+      "cross_samples": [
+        {
+          "bytes": 4096,
+          "ms": 0.1939,
+          "GBps": 0.0211243
+        },
+        {
+          "bytes": 65536,
+          "ms": 0.255,
+          "GBps": 0.257004
+        },
+        {
+          "bytes": 1048576,
+          "ms": 1.7957,
+          "GBps": 0.583937
+        },
+        {
+          "bytes": 8388608,
+          "ms": 13.0689,
+          "GBps": 0.641876
+        },
+        {
+          "bytes": 67108864,
+          "ms": 89.2355,
+          "GBps": 0.752042
+        },
+        {
+          "bytes": 268435456,
+          "ms": 342.32,
+          "GBps": 0.784165
+        }
+      ],
+      "cpu_samples": [
+        {
+          "bytes": 4096,
+          "ms": 0.1658,
+          "GBps": 0.0247045
+        },
+        {
+          "bytes": 65536,
+          "ms": 0.3289,
+          "GBps": 0.199258
+        },
+        {
+          "bytes": 1048576,
+          "ms": 1.8989,
+          "GBps": 0.552202
+        },
+        {
+          "bytes": 8388608,
+          "ms": 13.5841,
+          "GBps": 0.617531
+        },
+        {
+          "bytes": 67108864,
+          "ms": 106.287,
+          "GBps": 0.631396
+        },
+        {
+          "bytes": 268435456,
+          "ms": 423.852,
+          "GBps": 0.633324
+        }
+      ]
+    },
+    {
+      "src": 1,
+      "dst": 0,
+      "cross_adapter": {
+        "latency_us": 159.9,
+        "bandwidth_GBps": 0.823011
+      },
+      "cpu_staged": {
+        "latency_us": 187.9,
+        "bandwidth_GBps": 0.708896
+      },
+      "cross_samples": [
+        {
+          "bytes": 4096,
+          "ms": 0.1599,
+          "GBps": 0.025616
+        },
+        {
+          "bytes": 65536,
+          "ms": 0.2692,
+          "GBps": 0.243447
+        },
+        {
+          "bytes": 1048576,
+          "ms": 1.762,
+          "GBps": 0.595106
+        },
+        {
+          "bytes": 8388608,
+          "ms": 12.6809,
+          "GBps": 0.661515
+        },
+        {
+          "bytes": 67108864,
+          "ms": 86.3104,
+          "GBps": 0.777529
+        },
+        {
+          "bytes": 268435456,
+          "ms": 330.932,
+          "GBps": 0.811149
+        }
+      ],
+      "cpu_samples": [
+        {
+          "bytes": 4096,
+          "ms": 0.1879,
+          "GBps": 0.0217988
+        },
+        {
+          "bytes": 65536,
+          "ms": 0.2571,
+          "GBps": 0.254905
+        },
+        {
+          "bytes": 1048576,
+          "ms": 1.9083,
+          "GBps": 0.549482
+        },
+        {
+          "bytes": 8388608,
+          "ms": 13.5267,
+          "GBps": 0.620152
+        },
+        {
+          "bytes": 67108864,
+          "ms": 94.0052,
+          "GBps": 0.713885
+        },
+        {
+          "bytes": 268435456,
+          "ms": 378.005,
+          "GBps": 0.710137
+        }
+      ]
+    }
+  ],
+  "d3d12_caps": [
+    {
+      "resource_binding_tier": 3,
+      "resource_heap_tier": 2,
+      "cross_node_sharing_tier": 0,
+      "cross_adapter_row_major_texture": false,
+      "uma": false,
+      "cache_coherent_uma": false,
+      "va_bits_per_resource": 40,
+      "va_bits_per_process": 44,
+      "copy_queue_timestamps": true,
+      "gpu_upload_heap_supported": true,
+      "node_count": 1,
+      "max_feature_level": "12_2"
+    },
+    {
+      "resource_binding_tier": 3,
+      "resource_heap_tier": 2,
+      "cross_node_sharing_tier": 0,
+      "cross_adapter_row_major_texture": false,
+      "uma": false,
+      "cache_coherent_uma": false,
+      "va_bits_per_resource": 40,
+      "va_bits_per_process": 40,
+      "copy_queue_timestamps": true,
+      "gpu_upload_heap_supported": false,
+      "node_count": 1,
+      "max_feature_level": "12_2"
+    }
+  ],
+  "cuda_p2p": {
+    "available": true,
+    "note": "",
+    "devices": [
+      {
+        "name": "NVIDIA GeForce RTX 5070 Ti",
+        "pci_bus_id": "0000:01:00.0",
+        "driver_model": "WDDM"
+      },
+      {
+        "name": "NVIDIA GeForce RTX 2060",
+        "pci_bus_id": "0000:08:00.0",
+        "driver_model": "WDDM"
+      }
+    ],
+    "can_access_peer": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ]
+    ]
+  }
+}
