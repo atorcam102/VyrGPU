@@ -59,7 +59,9 @@ Read these before proposing work:
 | `layer/` | transparent layer: `vyrgpu.dll` + `dxgi.dll`/`d3d12.dll`/`d3d11.dll` forwarders |
 | `layer/gen_exports.py` | **generates** `trampolines.asm`, `vyrgpu.def`, `fwd_*.cpp`; edit the script, not the outputs |
 | `layer/vk/` | app-local `vulkan-1.dll` shim in front of the system Vulkan loader (optional, needs the Vulkan SDK) |
+| `layer/vk/gen_vk_mirror.py` | **generates** `vk_mirror.inc`, `vk_mirror_types.inc`, `vk_mirror_names.inc`, `vk_mirror_wrapped.txt` from `vk.xml` (run before `gen_vk_exports.py`) |
 | `layer/vk/gen_vk_exports.py` | **generates** `vk_trampolines.asm`, `vulkan-1.def`, `vk_tramp_names.inc`, `vk_feature_structs.inc` |
+| `tests/vk_spin/` | `vk_spin` Vulkan conformance app (offscreen, per-frame readback hash) |
 | `tests/` | `dx12_spin` conformance app and Python runners |
 | `bench/results/` | JSON/log outputs of the tools (data used by the docs) |
 | `docs/` | architecture, research, results |

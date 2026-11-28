@@ -398,6 +398,46 @@ the app-local `vulkan-1.dll` (MEASURED):
 At this stage every Vulkan command runs on the RTX 5070 Ti, so there is no
 speed-up and none is claimed.
 
+### 4g. Vulkan shim, stage 2: object mirroring (`vulkan_stage2.json`)
+
+`VYR_MODE=broadcast` mirrors every Vulkan object on the other member GPUs
+and runs every submission on all of them. It is a correctness stage: no
+speed-up is expected or claimed.
+
+**Hardware caveat:** the RTX 2060 was not present on the PCIe bus during
+this test. Windows listed it as a phantom device, and `nvidia-smi` showed
+one GPU. The second member was therefore the AMD integrated GPU (test
+option `VYR_VK_INTEGRATED=1`). This is a stricter cross-vendor test, with
+different queue families, memory types and driver, but stage 2 has not
+run with the RTX 2060 yet.
+
+`vk_spin` renders 30 offscreen frames (MEASURED):
+- what it exercises: staging uploads, a persistently mapped coherent
+  uniform buffer, push constants, a descriptor update template and a
+  readback of every frame;
+- `VYR_VK_VERIFY=1` makes the shim hash the twin's copy of every readback.
+
+| run | last frame hash | run hash (30 frames) |
+|---|---|---|
+| RTX 5070 Ti alone | `b080d4429e10caab` | `5a18f49e3146543f` |
+| AMD integrated GPU alone | `5e8cef9c19e5ad6b` | `dcf4cd78e4214a61` |
+| VyrGPU broadcast, GPU0 (what the application reads) | `b080d4429e10caab` | `5a18f49e3146543f` |
+| VyrGPU broadcast, GPU1 twin readback | `5e8cef9c19e5ad6b` | `dcf4cd78e4214a61` |
+
+Each GPU produces, inside the mirror, exactly the frames it produces on its
+own, in all 30 frames. The two vendors' images differ from each other (for
+example, float-to-UNORM rounding of the clear colour). Cross-vendor results
+are therefore compared with each GPU's own native output.
+
+`vkcube` ran 600 frames in broadcast mode and exited cleanly:
+- the swapchain got three twin images on the member GPU;
+- acquire and present semaphores were mirrored;
+- no untranslated handle and no member-GPU failure was logged.
+
+Time for 30 frames: 621.8 ms native on the RTX 5070 Ti, 3157.9 ms in
+broadcast (MEASURED). Every command runs twice, and every coherent mapping
+is copied before each submission.
+
 ### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)
 
 Source: github.com/microsoft/DirectX-Graphics-Samples at commit `68a2b1e9`, D3D12HelloWorld.

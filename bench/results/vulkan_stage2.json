@@ -1,0 +1,45 @@
+{
+  "component": "app-local vulkan-1.dll shim (layer/vk), stage 2: object mirroring, VYR_MODE=broadcast",
+  "date": "2026-11-28",
+  "hardware_available": "RTX 5070 Ti 16 GB (display) + AMD Radeon integrated GPU (256 MiB carve-out), NVIDIA driver 621.24, AMD driver 24.30.18, Vulkan SDK 1.4.363",
+  "hardware_note": "The RTX 2060 was not present on the PCIe bus after the 16:25 boot (Windows lists it as a phantom device, nvidia-smi shows one GPU). Stage 2 was therefore verified with the integrated AMD GPU as the second member (VYR_VK_INTEGRATED=1, a test option). This is a cross-vendor test: different queue families, memory types and driver. It was not run with the RTX 2060.",
+  "generated_code": {
+    "core_device_commands": 585,
+    "mirrored": 289,
+    "create": 46,
+    "destroy": 43,
+    "hand_written": 31,
+    "gpu0_only": 176,
+    "gpu0_only_reason": "queries (vkGet*) and commands with device addresses (ray tracing, buffer device address, generated commands, memory-indirect copies); 18 extensions that need them are hidden in broadcast mode, plus buffer device address, ray query and Win32 external handles",
+    "struct_translators": 1166,
+    "handle_types": 50
+  },
+  "vk_spin": {
+    "tag": "MEASURED",
+    "description": "tests/vk_spin: offscreen textured grid, staging uploads, persistently mapped coherent uniform buffer, push constants, descriptor update template, readback of every frame; 30 frames",
+    "native_rtx_5070_ti": {"last_frame_hash": "b080d4429e10caab", "run_hash": "5a18f49e3146543f"},
+    "native_amd_igpu": {"last_frame_hash": "5e8cef9c19e5ad6b", "run_hash": "dcf4cd78e4214a61"},
+    "broadcast_through_shim": {
+      "application_result_gpu0": {"last_frame_hash": "b080d4429e10caab", "run_hash": "5a18f49e3146543f"},
+      "mirrored_result_gpu1_from_VYR_VK_VERIFY": {"last_frame_hash": "5e8cef9c19e5ad6b", "run_hash": "dcf4cd78e4214a61"},
+      "frames_checked": 30
+    },
+    "conclusion": "each GPU produces, inside the mirror, exactly the frames it produces natively. The two vendors' frames differ from each other (float to UNORM rounding of the clear colour, among others), so cross-vendor images are compared against each GPU's own native output, not against each other",
+    "time_ms": {"native_rtx_5070_ti": 621.8, "native_amd_igpu": 649.8, "broadcast": 3157.9, "note": "broadcast executes everything on both GPUs and copies every mapped coherent allocation before each submission; it is a correctness mode, not a speed-up"}
+  },
+  "vkcube": {
+    "tag": "MEASURED",
+    "frames": 600,
+    "mode": "broadcast with the AMD integrated GPU as member",
+    "exit_code": 0,
+    "swapchain_twins": "3 twin images created on the member GPU; acquire semaphores signalled and present semaphores consumed on the member with empty submissions",
+    "log_errors": 0
+  },
+  "limitations": [
+    "coherent host-visible memory is copied to every member before each submission (whole mapped range)",
+    "linear-tiled images written through a mapping use GPU0's row layout on every GPU",
+    "pipelines created with VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED are not handled specially",
+    "bufferDeviceAddress is reported unsupported in broadcast mode although apiVersion stays 1.4",
+    "no AFR yet (stage 3): broadcast is slower than one GPU by design"
+  ]
+}

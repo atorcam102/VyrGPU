@@ -140,11 +140,16 @@ VyrGPU virtualizes Direct3D 12. Many Unity and Unreal games start in D3D11:
 
 D3D11 and D3D11On12 work runs on the primary GPU.
 
-Vulkan (stage 1): the app-local `vulkan-1.dll` shows the GPUs as one device,
+Vulkan: the app-local `vulkan-1.dll` shows the GPUs as one device,
 "VyrGPU Virtual Graphics Adapter", with only the features and extensions
-that every member GPU supports. All Vulkan work still runs on GPU0; the
-second GPU holds an idle shadow device. Splitting Vulkan work across GPUs is
-the next stage (see ROADMAP).
+that every member GPU supports.
+- By default all Vulkan work runs on GPU0.
+- `VYR_MODE=broadcast` mirrors every object and runs every submission on all
+  GPUs. This is the correctness stage: each GPU renders exactly what it
+  renders alone, and it is slower than one GPU.
+- Splitting frames between GPUs (AFR) is the next stage (see ROADMAP).
+- Test options: `VYR_VK_VERIFY=1` compares each mapped readback between
+  GPUs; `VYR_VK_INTEGRATED=1` admits an integrated GPU as a member.
 
 Settings come from environment variables or from `vyrgpu.ini` next to the
 executable (`[vyrgpu]` section, same names; the environment wins):

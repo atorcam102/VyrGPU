@@ -59,9 +59,14 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ⏳ GPU-bound Unreal scene and gameplay measurement
 - ⏳ `vyr_manager` GUI and installer package; Blender Cycles and AI runtime configuration (multi-GPU natively supported there)
 - 🟡 Vulkan: app-local `vulkan-1.dll` shim, stage 1 ✅. The two discrete GPUs show as one "VyrGPU Virtual Graphics Adapter" with intersected features, extensions and limits. A shadow device is created on GPU1, and `vkcube` and `vulkaninfo` run unmodified. All work still executes on GPU0
-- ⏳ Vulkan stage 2: mirror every object on GPU1 (memory, buffers, images, descriptors, pipelines, command buffers) with per-GPU handle maps, verified in broadcast mode
+- ✅ Vulkan stage 2 (`VYR_MODE=broadcast`): every object is mirrored on the other GPUs with per-type handle maps, and every submission runs on all of them.
+  - Generated from `vk.xml`: 585 core device commands and 1166 struct translators, with queue family and memory type indices and pNext chains translated.
+  - Verified with `vk_spin`: each GPU's frames inside the mirror are identical to its native frames (30 / 30).
+  - `vkcube` runs 600 frames with swapchain twins.
+  - Tested with the AMD integrated GPU as second member, because the RTX 2060 was not present on the bus.
 - ⏳ Vulkan stage 3: AFR with cross-GPU present, data replay as in D3D12
 - ⏳ Vulkan: intersect extension property structs (two booleans differ today)
+- ⏳ Vulkan stage 2 with the RTX 2060, and dirty-range tracking for coherent mapped memory (today copied whole before every submission)
 - ⏳ Deferred command stream: record once, replay only on the executing GPU (removes the duplicated CPU recording)
 - ⏳ Inter-frame dependency tracking for AFR: resources *rendered* in frame N on one GPU and read later (uploads and copies are already kept consistent)
 - ⏳ Split-frame / per-pass distribution (non-AFR) using the scheduler's cost model
