@@ -113,7 +113,28 @@ class VAdapter : public DBase<IDXGIAdapter4> {
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE SetVideoMemoryReservation(UINT node, DXGI_MEMORY_SEGMENT_GROUP grp, UINT64 r) override {
-    return primary()->SetVideoMemoryReservation(node, grp, r);
+    // QueryVideoMemoryInfo reports the sum of every GPU, so applications ask
+    // for up to the summed AvailableForReservation (Unreal Engine 5 does).
+    // Split the request in proportion to each GPU's own reservable memory;
+    // sending it all to GPU0 exceeds GPU0's limit and fails with E_INVALIDARG.
+    auto& as = physical().adapters;
+    std::vector<UINT64> avail(as.size(), 0);
+    UINT64 total = 0;
+    for (size_t i = 0; i < as.size(); ++i) {
+      DXGI_QUERY_VIDEO_MEMORY_INFO q{};
+      if (SUCCEEDED(as[i]->QueryVideoMemoryInfo(node, grp, &q))) avail[i] = q.AvailableForReservation;
+      total += avail[i];
+    }
+    if (r > total) return E_INVALIDARG;
+    UINT64 left = r;
+    for (size_t i = 0; i < as.size(); ++i) {
+      UINT64 part = i + 1 == as.size() ? left : total ? UINT64(double(r) * double(avail[i]) / double(total)) : 0;
+      part = std::min({part, avail[i], left});
+      HRESULT hr = as[i]->SetVideoMemoryReservation(node, grp, part);
+      if (FAILED(hr)) return hr;
+      left -= part;
+    }
+    return S_OK;
   }
   HRESULT STDMETHODCALLTYPE RegisterVideoMemoryBudgetChangeNotificationEvent(HANDLE e, DWORD* c) override {
     return primary()->RegisterVideoMemoryBudgetChangeNotificationEvent(e, c);
@@ -199,7 +220,8 @@ class PassAdapter : public DBase<IDXGIAdapter4> {
 };
 
 IUnknown* native_adapter_of(IUnknown* a) {
-  auto* p = a ? dynamic_cast<PassAdapter*>(a) : nullptr;
+  // dynamic_cast only on VyrGPU wrappers: RTTI lookup on a foreign COM object reads its vtable and crashes.
+  auto* p = a && is_vyr(a) ? dynamic_cast<PassAdapter*>(a) : nullptr;
   return p ? p->real() : a;
 }
 

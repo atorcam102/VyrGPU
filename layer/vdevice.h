@@ -285,6 +285,19 @@ class VQueue : public VChild<ID3D12CommandQueue> {
     uint64_t next = 0;
   };
   FrameTimer timer[kMaxGpus];
+
+  // AFR replay of data-moving commands on the GPUs that did not execute a
+  // submission (see VList::replay_). Pooled lists, recycled by fence value.
+  struct ReplaySlot {
+    ComPtr<ID3D12CommandAllocator> alloc;
+    ComPtr<ID3D12GraphicsCommandList> list;
+    UINT64 done_at = 0;
+  };
+  std::vector<ReplaySlot> replay_pool[kMaxGpus];
+  ComPtr<ID3D12Fence> replay_fence[kMaxGpus];
+  UINT64 replay_v[kMaxGpus] = {};
+  std::mutex replay_mu;
+  void replay_data(int g, UINT n, ID3D12CommandList* const* lists);
   bool timers_ready = false;
   std::mutex timer_mu;
   void timer_begin(int g);
@@ -350,6 +363,7 @@ class VDevice : public VBase<ID3D12Device14> {
   // ---- frame scheduling ---------------------------------------------------
   // Bitmask of physical GPUs that execute the next submission.
   uint32_t targets();
+  uint32_t all_gpus() const { return (1u << n_) - 1; }
   int frame_gpu();
   void advance_frame(int gpu_used);
   // Adaptive AFR: measured GPU time of one frame on GPU g (seconds).

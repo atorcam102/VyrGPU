@@ -46,6 +46,7 @@ static void dropped(const char* what) {
 // ---- 1 ----------------------------------------------------------------------
 void VList::AtomicCopyBufferUINT(ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff, UINT n,
                                  ID3D12Resource* const* deps, const D3D12_SUBRESOURCE_RANGE_UINT64* ranges) {
+  has_copy_ = true;
   std::vector<ID3D12Resource*> d(n);
   FOR_G {
     for (UINT i = 0; i < n; ++i) d[i] = R(deps[i], g);
@@ -54,6 +55,7 @@ void VList::AtomicCopyBufferUINT(ID3D12Resource* dst, UINT64 doff, ID3D12Resourc
 }
 void VList::AtomicCopyBufferUINT64(ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff, UINT n,
                                    ID3D12Resource* const* deps, const D3D12_SUBRESOURCE_RANGE_UINT64* ranges) {
+  has_copy_ = true;
   std::vector<ID3D12Resource*> d(n);
   FOR_G {
     for (UINT i = 0; i < n; ++i) d[i] = R(deps[i], g);
@@ -66,6 +68,7 @@ void VList::SetSamplePositions(UINT s, UINT p, D3D12_SAMPLE_POSITION* pos) {
 }
 void VList::ResolveSubresourceRegion(ID3D12Resource* d, UINT ds, UINT x, UINT y, ID3D12Resource* s, UINT ss, D3D12_RECT* r,
                                      DXGI_FORMAT f, D3D12_RESOLVE_MODE m) {
+  gpu_work_ = true;
   FOR_G lv<ID3D12GraphicsCommandList1>(1, g)->ResolveSubresourceRegion(R(d, g), ds, x, y, R(s, g), ss, r, f, m);
 }
 void VList::SetViewInstanceMask(UINT m) { FOR_G lv<ID3D12GraphicsCommandList1>(1, g)->SetViewInstanceMask(m); }
@@ -73,6 +76,7 @@ void VList::SetViewInstanceMask(UINT m) { FOR_G lv<ID3D12GraphicsCommandList1>(1
 // ---- 2, 3 -------------------------------------------------------------------
 void VList::WriteBufferImmediate(UINT n, const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER* p,
                                  const D3D12_WRITEBUFFERIMMEDIATE_MODE* m) {
+  has_copy_ = true;
   std::vector<D3D12_WRITEBUFFERIMMEDIATE_PARAMETER> t(p, p + n);
   FOR_G {
     for (UINT i = 0; i < n; ++i) t[i].Dest = dev_->xlate_va(p[i].Dest, g);
@@ -87,6 +91,7 @@ void VList::SetProtectedResourceSession(ID3D12ProtectedResourceSession* s) {
 // ---- 4: render passes (implemented), raytracing / meta commands (dropped) ----
 void VList::BeginRenderPass(UINT n, const D3D12_RENDER_PASS_RENDER_TARGET_DESC* rts,
                             const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC* ds, D3D12_RENDER_PASS_FLAGS flags) {
+  gpu_work_ = true;
   std::vector<D3D12_RENDER_PASS_RENDER_TARGET_DESC> t(rts, rts + n);
   FOR_G {
     for (UINT i = 0; i < n; ++i) {
@@ -138,7 +143,7 @@ void VList::RSSetShadingRate(D3D12_SHADING_RATE r, const D3D12_SHADING_RATE_COMB
 void VList::RSSetShadingRateImage(ID3D12Resource* img) {
   FOR_G lv<ID3D12GraphicsCommandList5>(5, g)->RSSetShadingRateImage(R(img, g));
 }
-void VList::DispatchMesh(UINT x, UINT y, UINT z) { FOR_G lv<ID3D12GraphicsCommandList6>(6, g)->DispatchMesh(x, y, z); }
+void VList::DispatchMesh(UINT x, UINT y, UINT z) { gpu_work_ = true; FOR_G lv<ID3D12GraphicsCommandList6>(6, g)->DispatchMesh(x, y, z); }
 
 // ---- 7: enhanced barriers ----------------------------------------------------
 void VList::Barrier(UINT32 n, const D3D12_BARRIER_GROUP* groups) {
@@ -159,6 +164,34 @@ void VList::Barrier(UINT32 n, const D3D12_BARRIER_GROUP* groups) {
       }
     }
     lv<ID3D12GraphicsCommandList7>(7, g)->Barrier(n, t.data());
+    if (replay_wanted()) {
+      // Self-contained copy: the application's barrier arrays are gone at replay time.
+      struct Rec {
+        std::vector<D3D12_BARRIER_GROUP> grp;
+        std::vector<std::vector<D3D12_TEXTURE_BARRIER>> tex;
+        std::vector<std::vector<D3D12_BUFFER_BARRIER>> buf;
+        std::vector<std::vector<D3D12_GLOBAL_BARRIER>> glob;
+      };
+      auto r = std::make_shared<Rec>();
+      r->grp = t;
+      r->tex = tex;
+      r->buf = buf;
+      r->glob.resize(n);
+      for (UINT32 i = 0; i < n; ++i) {
+        if (t[i].Type == D3D12_BARRIER_TYPE_TEXTURE) {
+          r->grp[i].pTextureBarriers = r->tex[i].data();
+        } else if (t[i].Type == D3D12_BARRIER_TYPE_BUFFER) {
+          r->grp[i].pBufferBarriers = r->buf[i].data();
+        } else {
+          r->glob[i].assign(groups[i].pGlobalBarriers, groups[i].pGlobalBarriers + groups[i].NumBarriers);
+          r->grp[i].pGlobalBarriers = r->glob[i].data();
+        }
+      }
+      replay_[g].push_back([r](ID3D12GraphicsCommandList* c) {
+        ComPtr<ID3D12GraphicsCommandList7> c7;
+        if (SUCCEEDED(c->QueryInterface(IID_PPV_ARGS(&c7)))) c7->Barrier(UINT32(r->grp.size()), r->grp.data());
+      });
+    }
   }
 }
 

@@ -31,6 +31,9 @@ HRESULT VList::Close() {
 
 HRESULT VList::Reset(ID3D12CommandAllocator* a, ID3D12PipelineState* p) {
   readback_writes.clear();
+  gpu_work_ = false;
+  has_copy_ = false;
+  for (auto& r : replay_) r.clear();
   HRESULT hr = S_OK;
   FOR_G {
     HRESULT h = l[g]->Reset(V_<VAllocator>(a)->a[g].Get(), P(p, g));
@@ -40,29 +43,48 @@ HRESULT VList::Reset(ID3D12CommandAllocator* a, ID3D12PipelineState* p) {
 }
 
 void VList::ClearState(ID3D12PipelineState* p) { FOR_G l[g]->ClearState(P(p, g)); }
-void VList::DrawInstanced(UINT a, UINT b, UINT c, UINT d) { FOR_G l[g]->DrawInstanced(a, b, c, d); }
-void VList::DrawIndexedInstanced(UINT a, UINT b, UINT c, INT d, UINT e) { FOR_G l[g]->DrawIndexedInstanced(a, b, c, d, e); }
-void VList::Dispatch(UINT x, UINT y, UINT z) { FOR_G l[g]->Dispatch(x, y, z); }
+void VList::DrawInstanced(UINT a, UINT b, UINT c, UINT d) { gpu_work_ = true; FOR_G l[g]->DrawInstanced(a, b, c, d); }
+void VList::DrawIndexedInstanced(UINT a, UINT b, UINT c, INT d, UINT e) { gpu_work_ = true; FOR_G l[g]->DrawIndexedInstanced(a, b, c, d, e); }
+void VList::Dispatch(UINT x, UINT y, UINT z) { gpu_work_ = true; FOR_G l[g]->Dispatch(x, y, z); }
 
 void VList::CopyBufferRegion(ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff, UINT64 n) {
+  has_copy_ = true;
   note_readback(dst);
-  FOR_G l[g]->CopyBufferRegion(R(dst, g), doff, R(src, g), soff, n);
+  const bool rec = replay_wanted();
+  FOR_G {
+    ID3D12Resource *d = R(dst, g), *s = R(src, g);
+    l[g]->CopyBufferRegion(d, doff, s, soff, n);
+    if (rec) replay_[g].push_back([=](ID3D12GraphicsCommandList* c) { c->CopyBufferRegion(d, doff, s, soff, n); });
+  }
 }
 
 void VList::CopyTextureRegion(const D3D12_TEXTURE_COPY_LOCATION* dst, UINT x, UINT y, UINT z,
                               const D3D12_TEXTURE_COPY_LOCATION* src, const D3D12_BOX* box) {
+  has_copy_ = true;
   note_readback(dst->pResource);
+  const bool rec = replay_wanted();
+  const bool has_box = box != nullptr;
+  const D3D12_BOX bx = box ? *box : D3D12_BOX{};
   FOR_G {
     D3D12_TEXTURE_COPY_LOCATION d = *dst, s = *src;
     d.pResource = R(dst->pResource, g);
     s.pResource = R(src->pResource, g);
     l[g]->CopyTextureRegion(&d, x, y, z, &s, box);
+    if (rec)
+      replay_[g].push_back(
+          [=](ID3D12GraphicsCommandList* c) { c->CopyTextureRegion(&d, x, y, z, &s, has_box ? &bx : nullptr); });
   }
 }
 
 void VList::CopyResource(ID3D12Resource* dst, ID3D12Resource* src) {
+  has_copy_ = true;
   note_readback(dst);
-  FOR_G l[g]->CopyResource(R(dst, g), R(src, g));
+  const bool rec = replay_wanted();
+  FOR_G {
+    ID3D12Resource *d = R(dst, g), *s = R(src, g);
+    l[g]->CopyResource(d, s);
+    if (rec) replay_[g].push_back([=](ID3D12GraphicsCommandList* c) { c->CopyResource(d, s); });
+  }
 }
 
 void VList::CopyTiles(ID3D12Resource* t, const D3D12_TILED_RESOURCE_COORDINATE* c, const D3D12_TILE_REGION_SIZE* s,
@@ -71,6 +93,7 @@ void VList::CopyTiles(ID3D12Resource* t, const D3D12_TILED_RESOURCE_COORDINATE* 
 }
 
 void VList::ResolveSubresource(ID3D12Resource* d, UINT ds, ID3D12Resource* s, UINT ss, DXGI_FORMAT f) {
+  gpu_work_ = true;
   FOR_G l[g]->ResolveSubresource(R(d, g), ds, R(s, g), ss, f);
 }
 
@@ -95,10 +118,12 @@ void VList::ResourceBarrier(UINT n, const D3D12_RESOURCE_BARRIER* b) {
       }
     }
     l[g]->ResourceBarrier(n, t.data());
+    if (replay_wanted())
+      replay_[g].push_back([v = t](ID3D12GraphicsCommandList* c) { c->ResourceBarrier(UINT(v.size()), v.data()); });
   }
 }
 
-void VList::ExecuteBundle(ID3D12GraphicsCommandList* b) { FOR_G l[g]->ExecuteBundle(V_<VList>(b)->l[g].Get()); }
+void VList::ExecuteBundle(ID3D12GraphicsCommandList* b) { gpu_work_ = true; FOR_G l[g]->ExecuteBundle(V_<VList>(b)->l[g].Get()); }
 
 void VList::SetDescriptorHeaps(UINT n, ID3D12DescriptorHeap* const* h) {
   ID3D12DescriptorHeap* t[8];
@@ -187,17 +212,21 @@ void VList::OMSetRenderTargets(UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* rt, BO
 
 void VList::ClearDepthStencilView(D3D12_CPU_DESCRIPTOR_HANDLE h, D3D12_CLEAR_FLAGS f, FLOAT d, UINT8 s, UINT n,
                                   const D3D12_RECT* r) {
+  gpu_work_ = true;
   FOR_G l[g]->ClearDepthStencilView(dev_->xlate_cpu(h, g), f, d, s, n, r);
 }
 void VList::ClearRenderTargetView(D3D12_CPU_DESCRIPTOR_HANDLE h, const FLOAT c[4], UINT n, const D3D12_RECT* r) {
+  gpu_work_ = true;
   FOR_G l[g]->ClearRenderTargetView(dev_->xlate_cpu(h, g), c, n, r);
 }
 void VList::ClearUnorderedAccessViewUint(D3D12_GPU_DESCRIPTOR_HANDLE gh, D3D12_CPU_DESCRIPTOR_HANDLE ch,
                                          ID3D12Resource* r, const UINT v[4], UINT n, const D3D12_RECT* rc) {
+  gpu_work_ = true;
   FOR_G l[g]->ClearUnorderedAccessViewUint(dev_->xlate_gpu(gh, g), dev_->xlate_cpu(ch, g), R(r, g), v, n, rc);
 }
 void VList::ClearUnorderedAccessViewFloat(D3D12_GPU_DESCRIPTOR_HANDLE gh, D3D12_CPU_DESCRIPTOR_HANDLE ch,
                                           ID3D12Resource* r, const FLOAT v[4], UINT n, const D3D12_RECT* rc) {
+  gpu_work_ = true;
   FOR_G l[g]->ClearUnorderedAccessViewFloat(dev_->xlate_gpu(gh, g), dev_->xlate_cpu(ch, g), R(r, g), v, n, rc);
 }
 void VList::DiscardResource(ID3D12Resource* r, const D3D12_DISCARD_REGION* d) { FOR_G l[g]->DiscardResource(R(r, g), d); }
@@ -218,6 +247,7 @@ void VList::BeginEvent(UINT m, const void* d, UINT s) { FOR_G l[g]->BeginEvent(m
 void VList::EndEvent() { FOR_G l[g]->EndEvent(); }
 void VList::ExecuteIndirect(ID3D12CommandSignature* s, UINT max, ID3D12Resource* a, UINT64 ao, ID3D12Resource* c,
                             UINT64 co) {
+  gpu_work_ = true;
   FOR_G l[g]->ExecuteIndirect(V_<VCmdSig>(s)->s[g].Get(), max, R(a, g), ao, R(c, g), co);
 }
 

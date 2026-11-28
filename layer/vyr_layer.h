@@ -41,6 +41,8 @@ constexpr int kMaxGpus = 4;
 //   VYR_TEARING = 1 benchmark knob: flip-model swap chains get ALLOW_TEARING and
 //                 SyncInterval-0 presents tear, so frame rate is not capped at
 //                 the display refresh. Applied identically in every mode.
+// Every key can also be set in vyrgpu.ini next to the executable, section
+// [vyrgpu]; an environment variable takes precedence over the file.
 // Native: the virtual adapter is not offered and devices are created on the
 // physical adapters directly; the layer only counts presented frames. Used
 // to measure an application on a single physical GPU with the same tooling.
@@ -56,6 +58,7 @@ struct Config {
   bool tearing = false;
 };
 const Config& config();
+std::string env(const char* name);
 
 void log(int level, const char* fmt, ...);
 #define VLOG(...) ::vyrl::log(1, __VA_ARGS__)
@@ -100,6 +103,9 @@ struct Stats {
   std::atomic<uint64_t> lists_on[kMaxGpus] = {};
   std::atomic<uint64_t> composite_copies{0};
   std::atomic<uint64_t> upload_sync_bytes{0};
+  std::atomic<uint64_t> broadcast_data_lists{0};
+  std::atomic<uint64_t> replay_lists{0};  // AFR: copy/barrier replays on GPUs that skipped a submission
+  std::atomic<uint64_t> replay_ops{0};  // AFR: copy-only lists executed on every GPU
   // Frame capture (VYR_CAPTURE): hash of the presented image and who rendered it.
   std::atomic<long long> capture_frame{-1};
   std::atomic<int> capture_gpu{-1};

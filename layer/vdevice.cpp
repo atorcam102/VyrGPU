@@ -309,7 +309,13 @@ void VQueue::timer_poll() {
 
 void VQueue::ExecuteCommandLists(UINT n, ID3D12CommandList* const* lists) {
   dev_->sync_uploads();
-  const uint32_t mask = dev_->targets();
+  uint32_t mask = dev_->targets();
+  bool data_only = n > 0;
+  for (UINT i = 0; i < n; ++i) data_only = data_only && !static_cast<VList*>(lists[i])->gpu_work_;
+  if (data_only && mask != dev_->all_gpus()) {
+    mask = dev_->all_gpus();
+    stats().broadcast_data_lists += n;
+  }
   ID3D12CommandList* pl[64];
   int writer = -1;
   for (int g = 0; g < dev_->n(); ++g) {
@@ -322,6 +328,59 @@ void VQueue::ExecuteCommandLists(UINT n, ID3D12CommandList* const* lists) {
   }
   for (UINT i = 0; i < n; ++i)
     for (VResource* r : static_cast<VList*>(lists[i])->readback_writes) r->last_writer_ = writer;
+  if (mask != dev_->all_gpus()) {
+    bool copies = false;
+    for (UINT i = 0; i < n; ++i) copies = copies || static_cast<VList*>(lists[i])->has_copy_;
+    if (copies)
+      for (int g = 0; g < dev_->n(); ++g)
+        if (!(mask & (1u << g))) replay_data(g, n, lists);
+  }
+}
+
+// Runs the copies and barriers of a submission on GPU g, which did not
+// execute it. Ordered on the same physical queue, before any later Signal,
+// so the application's fences also cover this work.
+void VQueue::replay_data(int g, UINT n, ID3D12CommandList* const* lists) {
+  size_t ops = 0;
+  for (UINT i = 0; i < n; ++i) ops += static_cast<VList*>(lists[i])->replay_[g].size();
+  if (!ops) return;
+  std::lock_guard lk(replay_mu);
+  ID3D12Device* d = dev_->d(g);
+  if (!replay_fence[g] && FAILED(d->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&replay_fence[g])))) return;
+  auto& pool = replay_pool[g];
+  const UINT64 done = replay_fence[g]->GetCompletedValue();
+  size_t slot = pool.size();
+  for (size_t i = 0; i < pool.size(); ++i)
+    if (pool[i].done_at <= done) {
+      slot = i;
+      break;
+    }
+  if (slot == pool.size()) {
+    if (pool.size() >= 64) {
+      slot = 0;
+      for (size_t i = 1; i < pool.size(); ++i)
+        if (pool[i].done_at < pool[slot].done_at) slot = i;
+      replay_fence[g]->SetEventOnCompletion(pool[slot].done_at, nullptr);  // blocks until that list is done
+    } else {
+      ReplaySlot s;
+      if (FAILED(d->CreateCommandAllocator(desc_.Type, IID_PPV_ARGS(&s.alloc))) ||
+          FAILED(d->CreateCommandList(0, desc_.Type, s.alloc.Get(), nullptr, IID_PPV_ARGS(&s.list))))
+        return;
+      s.list->Close();
+      pool.push_back(s);
+    }
+  }
+  ReplaySlot& s = pool[slot];
+  if (FAILED(s.alloc->Reset()) || FAILED(s.list->Reset(s.alloc.Get(), nullptr))) return;
+  for (UINT i = 0; i < n; ++i)
+    for (auto& op : static_cast<VList*>(lists[i])->replay_[g]) op(s.list.Get());
+  if (FAILED(s.list->Close())) return;
+  ID3D12CommandList* cl = s.list.Get();
+  q[g]->ExecuteCommandLists(1, &cl);
+  q[g]->Signal(replay_fence[g].Get(), ++replay_v[g]);
+  s.done_at = replay_v[g];
+  stats().replay_lists++;
+  stats().replay_ops += ops;
 }
 
 void VQueue::SetMarker(UINT m, const void* d, UINT s) {

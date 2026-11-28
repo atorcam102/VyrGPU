@@ -5,6 +5,8 @@
 
 #include "vdevice.h"
 
+#include <functional>
+
 namespace vyrl {
 
 class VList : public VChild<ID3D12GraphicsCommandList10> {
@@ -19,6 +21,19 @@ class VList : public VChild<ID3D12GraphicsCommandList10> {
   T* lv(int v, int g) const { return static_cast<T*>(lv_[v][g].Get()); }
   D3D12_COMMAND_LIST_TYPE type_;
   std::vector<VResource*> readback_writes;  // resources whose CPU copy depends on the executing GPU
+  // Set by any command that renders, computes, clears or resolves. A list
+  // without such work only moves data (texture/buffer uploads, copies,
+  // barriers) and is executed on every GPU in AFR: the data it writes is
+  // used by later frames, which may run on another GPU.
+  bool gpu_work_ = false;
+  bool has_copy_ = false;
+  // AFR: this list's data-moving commands (copies and barriers), already
+  // translated for each GPU. When the list executes on one GPU only, the
+  // other GPUs replay them, so data the application uploads in that frame
+  // (vertex buffers, texture atlases) also reaches the GPUs that render later
+  // frames. Draws and dispatches are never replayed.
+  std::vector<std::function<void(ID3D12GraphicsCommandList*)>> replay_[kMaxGpus];
+  bool replay_wanted() const { return config().mode == Mode::AFR && dev_->n() > 1; }
 
   D3D12_COMMAND_LIST_TYPE STDMETHODCALLTYPE GetType() override { return type_; }
   HRESULT STDMETHODCALLTYPE Close() override;

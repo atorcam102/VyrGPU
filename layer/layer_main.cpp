@@ -23,10 +23,22 @@ static std::wstring g_sys_dir;
 static HMODULE g_self = nullptr;
 
 // ---------------------------------------------------------------------------
-static std::string env(const char* name) {
+// A setting comes from the environment first, then from vyrgpu.ini next to
+// the executable ([vyrgpu] section, same key names). Games started by a store
+// launcher do not inherit a shell's environment, so vyr_manager writes the
+// per-application settings into that file.
+std::string env(const char* name) {
   char buf[256];
   DWORD n = GetEnvironmentVariableA(name, buf, sizeof(buf));
-  return n && n < sizeof(buf) ? std::string(buf, n) : std::string();
+  if (n && n < sizeof(buf)) return std::string(buf, n);
+  if (g_exe_dir.empty()) return {};
+  std::wstring wini = g_exe_dir + L"vyrgpu.ini";
+  wchar_t wname[64], wbuf[256];
+  MultiByteToWideChar(CP_ACP, 0, name, -1, wname, 64);
+  n = GetPrivateProfileStringW(L"vyrgpu", wname, L"", wbuf, 256, wini.c_str());
+  std::string out;
+  for (DWORD i = 0; i < n; ++i) out.push_back(char(wbuf[i]));
+  return out;
 }
 
 const Config& config() {
@@ -189,6 +201,9 @@ void write_stats_file() {
   }
   fprintf(f, "  ],\n  \"cross_adapter_composites\": %llu,\n  \"upload_sync_bytes\": %llu,\n",
           (unsigned long long)s.composite_copies.load(), (unsigned long long)s.upload_sync_bytes.load());
+  fprintf(f, "  \"broadcast_data_lists\": %llu,\n  \"replay_lists\": %llu,\n  \"replay_ops\": %llu,\n",
+          (unsigned long long)s.broadcast_data_lists.load(), (unsigned long long)s.replay_lists.load(),
+          (unsigned long long)s.replay_ops.load());
   fprintf(f, "  \"capture\": {\"frame\": %lld, \"rendered_by_gpu\": %d, \"image_hash\": \"%016llx\"}\n}\n",
           s.capture_frame.load(), s.capture_gpu.load(), (unsigned long long)s.capture_hash.load());
   fclose(f);
@@ -459,10 +474,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
     g_exe_dir = exe;
     g_exe_dir = g_exe_dir.substr(0, g_exe_dir.find_last_of(L"\\/") + 1);
     init_backend();
-    {
-      char v[8] = {};
-      if (GetEnvironmentVariableA("VYR_CRASHLOG", v, sizeof(v)) && v[0] == '1') AddVectoredExceptionHandler(1, crash_logger);
-    }
+    if (env("VYR_CRASHLOG") == "1") AddVectoredExceptionHandler(1, crash_logger);
     VLOG("layer loaded into %ls (pid %lu)", exe, GetCurrentProcessId());
   } else if (reason == DLL_PROCESS_DETACH) {
     if (!reserved) write_stats_file();
