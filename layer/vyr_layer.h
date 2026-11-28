@@ -38,7 +38,13 @@ constexpr int kMaxGpus = 4;
 //   VYR_HIDE    = 1 hides the physical adapters from enumeration
 //   VYR_DEFAULT = 1 makes D3D12CreateDevice(nullptr) use the virtual adapter
 //   VYR_LOG     = 0 none, 1 info (default), 2 verbose
-enum class Mode { AFR, Broadcast, Primary };
+//   VYR_TEARING = 1 benchmark knob: flip-model swap chains get ALLOW_TEARING and
+//                 SyncInterval-0 presents tear, so frame rate is not capped at
+//                 the display refresh. Applied identically in every mode.
+// Native: the virtual adapter is not offered and devices are created on the
+// physical adapters directly; the layer only counts presented frames. Used
+// to measure an application on a single physical GPU with the same tooling.
+enum class Mode { AFR, Broadcast, Primary, Native };
 struct Config {
   Mode mode = Mode::AFR;
   std::vector<int> afr_pattern = {0, 1};
@@ -47,6 +53,7 @@ struct Config {
   bool default_virtual = true;
   int log_level = 1;
   long long capture_frame = -1;  // VYR_CAPTURE=N: dump presented frame N (verification)
+  bool tearing = false;
 };
 const Config& config();
 
@@ -98,6 +105,9 @@ struct Stats {
   std::atomic<uint64_t> capture_hash{0};
 };
 Stats& stats();
+// Records a presented frame; logs the frame rate once per second to
+// vyrgpu.log and appends it to vyrgpu_fps.csv next to the executable.
+void note_present();
 void write_stats_file();
 
 // Simple private-data store for ID3D12Object / IDXGIObject.

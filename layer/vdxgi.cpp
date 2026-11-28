@@ -149,16 +149,51 @@ class VAdapter : public DBase<IDXGIAdapter4> {
 };
 
 // ===========================================================================
+// VYR_TEARING benchmark knob. Without tearing, a flip-model swap chain caps
+// the frame rate at the display refresh, which hides any difference between
+// configurations. DXGI requires ALLOW_TEARING at creation and on every
+// ResizeBuffers, and rejects DXGI_PRESENT_ALLOW_TEARING in exclusive
+// full-screen mode and with a non-zero sync interval.
+struct Tearing {
+  bool on = false;
+  BOOL exclusive = FALSE;
+  explicit Tearing(IDXGISwapChain1* sc) {
+    DXGI_SWAP_CHAIN_DESC1 d{};
+    if (config().tearing && SUCCEEDED(sc->GetDesc1(&d))) on = (d.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
+  }
+  UINT resize_flags(UINT fl) const { return on ? fl | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : fl; }
+  UINT present_flags(UINT sync, UINT fl) {
+    if (sync != last_sync) {
+      // A frame-rate cap is often the application's own sync interval; logging
+      // it explains measurements that stop at the display refresh.
+      VLOG("present sync interval %u, flags 0x%x, tearing %d", sync, fl, int(on && sync == 0 && !exclusive));
+      last_sync = sync;
+    }
+    return on && sync == 0 && !exclusive ? fl | DXGI_PRESENT_ALLOW_TEARING : fl;
+  }
+  UINT last_sync = ~0u;
+};
+
+static bool tearing_wanted(IDXGIFactory5* f, DXGI_SWAP_EFFECT e) {
+  if (!config().tearing) return false;
+  if (e != DXGI_SWAP_EFFECT_FLIP_DISCARD && e != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL) return false;
+  BOOL ok = FALSE;
+  return SUCCEEDED(f->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &ok, sizeof(ok))) && ok;
+}
+
+// ===========================================================================
 class VSwapChain : public DBase<IDXGISwapChain4> {
  public:
-  VSwapChain(ComPtr<IDXGISwapChain4> real, VQueue* q, IDXGIFactory* f) : real_(real), q_(q), factory_(f) {
+  VSwapChain(ComPtr<IDXGISwapChain4> real, VQueue* q, IDXGIFactory* f)
+      : real_(real), q_(q), factory_(f), tear_(real.Get()) {
     q_->AddRef();
     dev_ = q_->vdev();
     dev_->AddRef();
     DXGI_SWAP_CHAIN_DESC1 d{};
     real_->GetDesc1(&d);
     bufs_.assign(d.BufferCount, nullptr);
-    VLOG("swap chain created: %ux%u, %u buffers, format %d", d.Width, d.Height, d.BufferCount, int(d.Format));
+    VLOG("swap chain created: %ux%u, %u buffers, format %d, tearing %d", d.Width, d.Height, d.BufferCount,
+         int(d.Format), int(tear_.on));
   }
   ~VSwapChain() override {
     drain();
@@ -176,7 +211,8 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     if (flags & DXGI_PRESENT_TEST) return real_->Present(sync, flags);
     int g = before_present();
     maybe_capture(g);
-    HRESULT hr = real_->Present(sync, flags);
+    note_present();
+    HRESULT hr = real_->Present(sync, tear_.present_flags(sync, flags));
     if (FAILED(hr)) dev_->report_removal("Present");
     dev_->advance_frame(g);
     return hr;
@@ -191,13 +227,17 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     }
     return bufs_[i]->QueryInterface(riid, pp);
   }
-  HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL f, IDXGIOutput* o) override { return real_->SetFullscreenState(f, o); }
+  HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL f, IDXGIOutput* o) override {
+    HRESULT hr = real_->SetFullscreenState(f, o);
+    if (SUCCEEDED(hr)) tear_.exclusive = f;
+    return hr;
+  }
   HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL* f, IDXGIOutput** o) override { return real_->GetFullscreenState(f, o); }
   HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC* d) override { return real_->GetDesc(d); }
   HRESULT STDMETHODCALLTYPE ResizeBuffers(UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl) override {
     drain();
     release_buffers();
-    HRESULT hr = real_->ResizeBuffers(n, w, h, f, fl);
+    HRESULT hr = real_->ResizeBuffers(n, w, h, f, tear_.resize_flags(fl));
     reset_after_resize();
     return hr;
   }
@@ -216,7 +256,8 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     if (flags & DXGI_PRESENT_TEST) return real_->Present1(sync, flags, p);
     int g = before_present();
     maybe_capture(g);
-    HRESULT hr = real_->Present1(sync, flags, p);
+    note_present();
+    HRESULT hr = real_->Present1(sync, tear_.present_flags(sync, flags), p);
     dev_->advance_frame(g);
     return hr;
   }
@@ -247,7 +288,8 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     UINT count = n ? n : UINT(bufs_.size());
     std::vector<IUnknown*> pq(count, q_->present_q.Get());
     std::vector<UINT> pm(count, 1);
-    HRESULT hr = real_->ResizeBuffers1(n, w, h, f, fl, masks ? pm.data() : nullptr, queues ? pq.data() : nullptr);
+    HRESULT hr = real_->ResizeBuffers1(n, w, h, f, tear_.resize_flags(fl), masks ? pm.data() : nullptr,
+                                       queues ? pq.data() : nullptr);
     reset_after_resize();
     return hr;
   }
@@ -577,8 +619,85 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
   VQueue* q_;
   VDevice* dev_;
   ComPtr<IDXGIFactory> factory_;
+  Tearing tear_;
   std::vector<VResource*> bufs_;
   Link links_[kMaxGpus];
+};
+
+// ===========================================================================
+// Pass-through swap chain (native mode): forwards everything, counts frames.
+class PassSwapChain : public DBase<IDXGISwapChain4> {
+ public:
+  PassSwapChain(ComPtr<IDXGISwapChain4> r, IDXGIFactory* f) : r_(r), f_(f), tear_(r.Get()) {
+    VLOG("native swap chain wrapped for frame counting, tearing %d", int(tear_.on));
+  }
+  HRESULT STDMETHODCALLTYPE GetParent(REFIID riid, void** pp) override { return f_->QueryInterface(riid, pp); }
+  HRESULT STDMETHODCALLTYPE GetDevice(REFIID riid, void** pp) override { return r_->GetDevice(riid, pp); }
+  HRESULT STDMETHODCALLTYPE Present(UINT s, UINT f) override {
+    if (!(f & DXGI_PRESENT_TEST)) { note_present(); stats().frames++; stats().frames_on[0]++; }
+    return r_->Present(s, tear_.present_flags(s, f));
+  }
+  HRESULT STDMETHODCALLTYPE GetBuffer(UINT i, REFIID riid, void** pp) override { return r_->GetBuffer(i, riid, pp); }
+  HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL f, IDXGIOutput* o) override {
+    HRESULT hr = r_->SetFullscreenState(f, o);
+    if (SUCCEEDED(hr)) tear_.exclusive = f;
+    return hr;
+  }
+  HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL* f, IDXGIOutput** o) override { return r_->GetFullscreenState(f, o); }
+  HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC* d) override { return r_->GetDesc(d); }
+  HRESULT STDMETHODCALLTYPE ResizeBuffers(UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl) override {
+    return r_->ResizeBuffers(n, w, h, f, tear_.resize_flags(fl));
+  }
+  HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC* p) override { return r_->ResizeTarget(p); }
+  HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput** o) override { return r_->GetContainingOutput(o); }
+  HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS* s) override { return r_->GetFrameStatistics(s); }
+  HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT* c) override { return r_->GetLastPresentCount(c); }
+  HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_SWAP_CHAIN_DESC1* d) override { return r_->GetDesc1(d); }
+  HRESULT STDMETHODCALLTYPE GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC* d) override { return r_->GetFullscreenDesc(d); }
+  HRESULT STDMETHODCALLTYPE GetHwnd(HWND* h) override { return r_->GetHwnd(h); }
+  HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID r, void** p) override { return r_->GetCoreWindow(r, p); }
+  HRESULT STDMETHODCALLTYPE Present1(UINT s, UINT f, const DXGI_PRESENT_PARAMETERS* p) override {
+    if (!(f & DXGI_PRESENT_TEST)) { note_present(); stats().frames++; stats().frames_on[0]++; }
+    return r_->Present1(s, tear_.present_flags(s, f), p);
+  }
+  BOOL STDMETHODCALLTYPE IsTemporaryMonoSupported() override { return r_->IsTemporaryMonoSupported(); }
+  HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput** o) override { return r_->GetRestrictToOutput(o); }
+  HRESULT STDMETHODCALLTYPE SetBackgroundColor(const DXGI_RGBA* c) override { return r_->SetBackgroundColor(c); }
+  HRESULT STDMETHODCALLTYPE GetBackgroundColor(DXGI_RGBA* c) override { return r_->GetBackgroundColor(c); }
+  HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION r) override { return r_->SetRotation(r); }
+  HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION* r) override { return r_->GetRotation(r); }
+  HRESULT STDMETHODCALLTYPE SetSourceSize(UINT w, UINT h) override { return r_->SetSourceSize(w, h); }
+  HRESULT STDMETHODCALLTYPE GetSourceSize(UINT* w, UINT* h) override { return r_->GetSourceSize(w, h); }
+  HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT l) override { return r_->SetMaximumFrameLatency(l); }
+  HRESULT STDMETHODCALLTYPE GetMaximumFrameLatency(UINT* l) override { return r_->GetMaximumFrameLatency(l); }
+  HANDLE STDMETHODCALLTYPE GetFrameLatencyWaitableObject() override { return r_->GetFrameLatencyWaitableObject(); }
+  HRESULT STDMETHODCALLTYPE SetMatrixTransform(const DXGI_MATRIX_3X2_F* m) override { return r_->SetMatrixTransform(m); }
+  HRESULT STDMETHODCALLTYPE GetMatrixTransform(DXGI_MATRIX_3X2_F* m) override { return r_->GetMatrixTransform(m); }
+  UINT STDMETHODCALLTYPE GetCurrentBackBufferIndex() override { return r_->GetCurrentBackBufferIndex(); }
+  HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE c, UINT* s) override {
+    return r_->CheckColorSpaceSupport(c, s);
+  }
+  HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE c) override { return r_->SetColorSpace1(c); }
+  HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl, const UINT* m,
+                                           IUnknown* const* q) override {
+    return r_->ResizeBuffers1(n, w, h, f, tear_.resize_flags(fl), m, q);
+  }
+  HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE t, UINT s, void* m) override {
+    return r_->SetHDRMetaData(t, s, m);
+  }
+
+ protected:
+  IUnknown* runtime_delegate() override { return r_.Get(); }
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(IDXGIDeviceSubObject) || riid == __uuidof(IDXGISwapChain) ||
+           riid == __uuidof(IDXGISwapChain1) || riid == __uuidof(IDXGISwapChain2) || riid == __uuidof(IDXGISwapChain3) ||
+           riid == __uuidof(IDXGISwapChain4);
+  }
+
+ private:
+  ComPtr<IDXGISwapChain4> r_;
+  ComPtr<IDXGIFactory> f_;
+  Tearing tear_;
 };
 
 // ===========================================================================
@@ -597,9 +716,13 @@ class VFactory : public DBase<IDXGIFactory7> {
   }
   HRESULT STDMETHODCALLTYPE MakeWindowAssociation(HWND h, UINT f) override { return real_->MakeWindowAssociation(h, f); }
   HRESULT STDMETHODCALLTYPE GetWindowAssociation(HWND* h) override { return real_->GetWindowAssociation(h); }
-  HRESULT STDMETHODCALLTYPE CreateSwapChain(IUnknown* dev, DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** pp) override {
+  HRESULT STDMETHODCALLTYPE CreateSwapChain(IUnknown* dev, DXGI_SWAP_CHAIN_DESC* desc_in, IDXGISwapChain** pp) override {
+    if (!desc_in) return DXGI_ERROR_INVALID_CALL;
     VQueue* vq = as_vqueue(dev);
-    if (!vq) return real_->CreateSwapChain(dev, desc, pp);
+    DXGI_SWAP_CHAIN_DESC dd = *desc_in;
+    if (wraps(vq) && tearing_wanted(real_.Get(), dd.SwapEffect)) dd.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+    DXGI_SWAP_CHAIN_DESC* desc = &dd;
+    if (!vq) return pass(real_->CreateSwapChain(dev, desc, pp), reinterpret_cast<void**>(pp), __uuidof(IDXGISwapChain));
     vq->enable_presentation();
     ComPtr<IDXGISwapChain> sc;
     HRESULT hr = real_->CreateSwapChain(vq->present_q.Get(), desc, &sc);
@@ -620,11 +743,16 @@ class VFactory : public DBase<IDXGIFactory7> {
   }
   BOOL STDMETHODCALLTYPE IsCurrent() override { return real_->IsCurrent(); }
   BOOL STDMETHODCALLTYPE IsWindowedStereoEnabled() override { return real_->IsWindowedStereoEnabled(); }
-  HRESULT STDMETHODCALLTYPE CreateSwapChainForHwnd(IUnknown* dev, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* d,
+  HRESULT STDMETHODCALLTYPE CreateSwapChainForHwnd(IUnknown* dev, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* d_in,
                                                    const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fs, IDXGIOutput* o,
                                                    IDXGISwapChain1** pp) override {
+    if (!d_in) return DXGI_ERROR_INVALID_CALL;
     VQueue* vq = as_vqueue(dev);
-    if (!vq) return real_->CreateSwapChainForHwnd(dev, hwnd, d, fs, o, pp);
+    DXGI_SWAP_CHAIN_DESC1 dd = *d_in;
+    if (wraps(vq) && tearing_wanted(real_.Get(), dd.SwapEffect)) dd.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+    const DXGI_SWAP_CHAIN_DESC1* d = &dd;
+    if (!vq) return pass(real_->CreateSwapChainForHwnd(dev, hwnd, d, fs, o, pp), reinterpret_cast<void**>(pp),
+                         __uuidof(IDXGISwapChain1));
     vq->enable_presentation();
     ComPtr<IDXGISwapChain1> sc;
     HRESULT hr = real_->CreateSwapChainForHwnd(vq->present_q.Get(), hwnd, d, fs, o, &sc);
@@ -634,7 +762,8 @@ class VFactory : public DBase<IDXGIFactory7> {
   HRESULT STDMETHODCALLTYPE CreateSwapChainForCoreWindow(IUnknown* dev, IUnknown* w, const DXGI_SWAP_CHAIN_DESC1* d,
                                                          IDXGIOutput* o, IDXGISwapChain1** pp) override {
     VQueue* vq = as_vqueue(dev);
-    if (!vq) return real_->CreateSwapChainForCoreWindow(dev, w, d, o, pp);
+    if (!vq) return pass(real_->CreateSwapChainForCoreWindow(dev, w, d, o, pp), reinterpret_cast<void**>(pp),
+                         __uuidof(IDXGISwapChain1));
     vq->enable_presentation();
     ComPtr<IDXGISwapChain1> sc;
     HRESULT hr = real_->CreateSwapChainForCoreWindow(vq->present_q.Get(), w, d, o, &sc);
@@ -661,7 +790,8 @@ class VFactory : public DBase<IDXGIFactory7> {
   HRESULT STDMETHODCALLTYPE CreateSwapChainForComposition(IUnknown* dev, const DXGI_SWAP_CHAIN_DESC1* d, IDXGIOutput* o,
                                                           IDXGISwapChain1** pp) override {
     VQueue* vq = as_vqueue(dev);
-    if (!vq) return real_->CreateSwapChainForComposition(dev, d, o, pp);
+    if (!vq) return pass(real_->CreateSwapChainForComposition(dev, d, o, pp), reinterpret_cast<void**>(pp),
+                         __uuidof(IDXGISwapChain1));
     vq->enable_presentation();
     ComPtr<IDXGISwapChain1> sc;
     HRESULT hr = real_->CreateSwapChainForComposition(vq->present_q.Get(), d, o, &sc);
@@ -705,12 +835,27 @@ class VFactory : public DBase<IDXGIFactory7> {
   }
 
  private:
-  static bool has_virtual() { return !physical().adapters.empty(); }
+  static bool has_virtual() { return config().mode != Mode::Native && !physical().adapters.empty(); }
   static VQueue* as_vqueue(IUnknown* dev) {
     if (!is_vyr(dev)) return nullptr;
     ComPtr<ID3D12CommandQueue> q;
     if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&q)))) return nullptr;
     return static_cast<VQueue*>(q.Get());
+  }
+  // Tearing is added only to swap chains the layer wraps, because the
+  // wrapper must also add the flag to the application's ResizeBuffers calls.
+  static bool wraps(VQueue* vq) { return vq || config().mode == Mode::Native; }
+  // Native mode: wrap the real swap chain only to count presented frames.
+  HRESULT pass(HRESULT hr, void** pp, REFIID riid) {
+    if (FAILED(hr) || config().mode != Mode::Native || !pp || !*pp) return hr;
+    IUnknown* real = static_cast<IUnknown*>(*pp);
+    ComPtr<IDXGISwapChain4> s4;
+    if (FAILED(real->QueryInterface(IID_PPV_ARGS(&s4)))) return hr;
+    auto* w = new PassSwapChain(s4, this);
+    HRESULT h2 = w->QueryInterface(riid, pp);
+    w->Release();
+    real->Release();
+    return h2;
   }
   HRESULT wrap(IUnknown* sc, VQueue* vq, void** pp, REFIID riid) {
     ComPtr<IDXGISwapChain4> s4;

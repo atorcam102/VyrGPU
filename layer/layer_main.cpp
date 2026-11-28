@@ -35,6 +35,7 @@ const Config& config() {
     std::string m = env("VYR_MODE");
     if (m == "broadcast") k.mode = Mode::Broadcast;
     else if (m == "primary") k.mode = Mode::Primary;
+    else if (m == "native") k.mode = Mode::Native;
     std::string p = env("VYR_AFR");
     if (p == "auto") {
       k.afr_auto = true;
@@ -50,6 +51,7 @@ const Config& config() {
     if (!d.empty()) k.default_virtual = d != "0";
     std::string cf = env("VYR_CAPTURE");
     if (!cf.empty()) k.capture_frame = std::atoll(cf.c_str());
+    k.tearing = env("VYR_TEARING") == "1";
     std::string l = env("VYR_LOG");
     if (!l.empty()) k.log_level = std::atoi(l.c_str());
     return k;
@@ -130,6 +132,34 @@ HRESULT PrivateData::set_interface(REFGUID g, const IUnknown* p) {
   std::lock_guard lk(mu_);
   ifaces_[guid_str(g)] = const_cast<IUnknown*>(p);
   return S_OK;
+}
+
+void note_present() {
+  static std::mutex mu;
+  static double t_start = 0, t_win = 0;
+  static uint64_t win_frames = 0;
+  static FILE* csv = nullptr;
+  LARGE_INTEGER f, c;
+  QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&c);
+  double now = double(c.QuadPart) / double(f.QuadPart);
+  std::lock_guard<std::mutex> lk(mu);
+  if (t_start == 0) {
+    t_start = t_win = now;
+    csv = _wfopen((g_exe_dir + L"vyrgpu_fps.csv").c_str(), L"w");
+    if (csv) fprintf(csv, "time_s,fps\n");
+  }
+  ++win_frames;
+  if (now - t_win >= 1.0) {
+    double fps = double(win_frames) / (now - t_win);
+    if (csv) {
+      fprintf(csv, "%.2f,%.2f\n", now - t_start, fps);
+      fflush(csv);
+    }
+    VLOGV("fps %.1f", fps);
+    win_frames = 0;
+    t_win = now;
+  }
 }
 
 Stats& stats() {
@@ -339,7 +369,8 @@ HRESULT WINAPI VyrD3D12CreateDevice(IUnknown* adapter, D3D_FEATURE_LEVEL fl, REF
   void* ret = _ReturnAddress();
   log_caller("D3D12CreateDevice", ret);
   bool system = caller_is_system(ret);
-  if (!system && ((adapter && is_vyr(adapter)) || (!adapter && config().default_virtual))) {
+  if (!system && config().mode != Mode::Native &&
+      ((adapter && is_vyr(adapter)) || (!adapter && config().default_virtual))) {
     VLOG("D3D12CreateDevice on VyrGPU Virtual Graphics Adapter (%s)", pp ? "create" : "probe");
     return create_vdevice(adapter, fl, riid, pp);
   }
