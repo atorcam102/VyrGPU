@@ -37,3 +37,20 @@ foreach(fwd dxgi d3d12 d3d11)
 endforeach()
 set_target_properties(vyrgpu PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/layer_bin
   ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/layer_lib)
+
+# ---------------------------------------------------------------------------
+# Vulkan: app-local vulkan-1.dll shim in front of System32's Vulkan loader.
+# Optional: needs only the Vulkan headers (Vulkan SDK). Regenerate the export
+# plumbing with: python layer/vk/gen_vk_exports.py
+find_package(Vulkan QUIET)
+if(Vulkan_FOUND)
+  add_library(vyr_vulkan SHARED vk/vyr_vk.cpp vk/vk_trampolines.asm vk/vulkan-1.def)
+  target_include_directories(vyr_vulkan PRIVATE vk)
+  target_link_libraries(vyr_vulkan PRIVATE Vulkan::Headers)
+  target_compile_definitions(vyr_vulkan PRIVATE _CRT_SECURE_NO_WARNINGS)
+  set_target_properties(vyr_vulkan PROPERTIES OUTPUT_NAME vulkan-1
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/layer_bin
+    ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/layer_lib)
+else()
+  message(STATUS "Vulkan SDK not found: the Vulkan shim (vulkan-1.dll) is not built")
+endif()

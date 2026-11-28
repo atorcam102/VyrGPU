@@ -1,0 +1,581 @@
+// VyrGPU Vulkan shim: an app-local vulkan-1.dll placed next to an unmodified
+// application's executable. Windows' standard DLL search order finds it before
+// System32's Vulkan loader; it loads the real loader by full path and forwards
+// every export to it (vk_trampolines.asm), except the few entry points below.
+// Nothing is registered on the system: no implicit layer, no registry key, no
+// environment change. Delete the DLL to undo.
+//
+// Stage 1 (this file): the discrete GPUs are presented as one physical device,
+// "VyrGPU Virtual Graphics Adapter". It reports only what every member GPU
+// supports: features and extensions are intersected, limits are the most
+// restrictive. vkCreateDevice creates the application's device on GPU0 and a
+// shadow device with the same features on every other member. All work still
+// executes on GPU0; mirroring and AFR come in the next stages.
+#include <windows.h>
+#include <dxgi1_6.h>
+#include <wrl/client.h>
+
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
+
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
+
+extern "C" void* vyr_vk_tramp_table[];  // used by vk_trampolines.asm
+
+namespace {
+
+const char* kTrampNames[] = {
+#include "vk_tramp_names.inc"
+};
+
+struct FeatStruct {
+  VkStructureType stype;
+  size_t size;
+};
+const FeatStruct kFeatStructs[] = {
+#include "vk_feature_structs.inc"
+};
+
+constexpr char kVirtualName[] = "VyrGPU Virtual Graphics Adapter";
+constexpr int kMaxGpus = 4;
+
+HMODULE g_real = nullptr;
+std::wstring g_exe_dir;
+
+// ---------------------------------------------------------------------------
+// Settings: environment first, then vyrgpu.ini next to the executable (same
+// file and key names as the D3D12 layer).
+std::string setting(const char* name) {
+  char buf[256];
+  DWORD n = GetEnvironmentVariableA(name, buf, sizeof(buf));
+  if (n && n < sizeof(buf)) return std::string(buf, n);
+  wchar_t wname[64], wbuf[256];
+  MultiByteToWideChar(CP_ACP, 0, name, -1, wname, 64);
+  n = GetPrivateProfileStringW(L"vyrgpu", wname, L"", wbuf, 256, (g_exe_dir + L"vyrgpu.ini").c_str());
+  std::string out;
+  for (DWORD i = 0; i < n; ++i) out.push_back(char(wbuf[i]));
+  return out;
+}
+
+void vlog(const char* fmt, ...) {
+  static std::mutex mu;
+  char msg[1024];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(msg, sizeof(msg), fmt, ap);
+  va_end(ap);
+  SYSTEMTIME st;
+  GetLocalTime(&st);
+  char line[1200];
+  snprintf(line, sizeof(line), "[%02d:%02d:%02d.%03d] [VyrGPU-VK] %s\n", st.wHour, st.wMinute, st.wSecond,
+           st.wMilliseconds, msg);
+  OutputDebugStringA(line);
+  std::lock_guard lk(mu);
+  FILE* f = _wfopen((g_exe_dir + L"vyrgpu.log").c_str(), L"a");
+  if (f) {
+    fputs(line, f);
+    fclose(f);
+  }
+}
+
+template <class T>
+T real(const char* name) {
+  return reinterpret_cast<T>(GetProcAddress(g_real, name));
+}
+
+// ---------------------------------------------------------------------------
+// Membership: discrete GPUs, primary first (the one driving a display, then
+// by device-local memory), at most kMaxGpus. Fewer than two: pass-through.
+struct State {
+  std::mutex mu;
+  std::vector<VkPhysicalDevice> members;  // [0] = primary, presented as the virtual device
+  std::set<VkPhysicalDevice> hidden;      // members[1..]
+  struct DeviceInfo {
+    std::vector<VkDevice> shadows;
+  };
+  std::map<VkDevice, DeviceInfo> devices;
+};
+State& st() {
+  static State s;
+  return s;
+}
+
+bool is_virtual(VkPhysicalDevice pd) {
+  auto& s = st();
+  std::lock_guard lk(s.mu);
+  return s.members.size() >= 2 && pd == s.members[0];
+}
+std::vector<VkPhysicalDevice> others() {
+  auto& s = st();
+  std::lock_guard lk(s.mu);
+  return s.members.size() >= 2 ? std::vector<VkPhysicalDevice>(s.members.begin() + 1, s.members.end())
+                               : std::vector<VkPhysicalDevice>();
+}
+
+bool display_luid(const uint8_t luid[VK_LUID_SIZE]) {
+  Microsoft::WRL::ComPtr<IDXGIFactory1> f;
+  HMODULE dxgi = GetModuleHandleW(L"dxgi.dll");
+  if (!dxgi) dxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  auto create = dxgi ? reinterpret_cast<HRESULT(WINAPI*)(REFIID, void**)>(GetProcAddress(dxgi, "CreateDXGIFactory1"))
+                     : nullptr;
+  if (!create || FAILED(create(IID_PPV_ARGS(&f)))) return false;
+  for (UINT i = 0;; ++i) {
+    Microsoft::WRL::ComPtr<IDXGIAdapter1> a;
+    if (f->EnumAdapters1(i, &a) == DXGI_ERROR_NOT_FOUND) break;
+    DXGI_ADAPTER_DESC1 d{};
+    a->GetDesc1(&d);
+    Microsoft::WRL::ComPtr<IDXGIOutput> o;
+    if (memcmp(&d.AdapterLuid, luid, VK_LUID_SIZE) == 0) return SUCCEEDED(a->EnumOutputs(0, &o));
+  }
+  return false;
+}
+
+void scan(VkInstance inst) {
+  auto& s = st();
+  {
+    std::lock_guard lk(s.mu);
+    if (!s.members.empty() || setting("VYR_VULKAN") == "0") return;
+  }
+  auto enum_pd = real<PFN_vkEnumeratePhysicalDevices>("vkEnumeratePhysicalDevices");
+  auto props2 = real<PFN_vkGetPhysicalDeviceProperties2>("vkGetPhysicalDeviceProperties2");
+  auto mem = real<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties");
+  uint32_t n = 0;
+  if (enum_pd(inst, &n, nullptr) != VK_SUCCESS || !n) return;
+  std::vector<VkPhysicalDevice> all(n);
+  if (enum_pd(inst, &n, all.data()) < 0) return;
+  all.resize(n);
+  struct Cand {
+    VkPhysicalDevice pd;
+    bool display;
+    VkDeviceSize local;
+    std::string name;
+  };
+  std::vector<Cand> c;
+  for (auto pd : all) {
+    VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+    VkPhysicalDeviceProperties2 p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
+    props2(pd, &p);
+    if (p.properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) continue;
+    VkPhysicalDeviceMemoryProperties m{};
+    mem(pd, &m);
+    VkDeviceSize local = 0;
+    for (uint32_t h = 0; h < m.memoryHeapCount; ++h)
+      if (m.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) local = std::max(local, m.memoryHeaps[h].size);
+    c.push_back({pd, id.deviceLUIDValid && display_luid(id.deviceLUID), local, p.properties.deviceName});
+  }
+  std::stable_sort(c.begin(), c.end(), [](const Cand& a, const Cand& b) {
+    if (a.display != b.display) return a.display;
+    return a.local > b.local;
+  });
+  std::lock_guard lk(s.mu);
+  for (auto& x : c) {
+    if (s.members.size() >= kMaxGpus) break;
+    s.members.push_back(x.pd);
+    vlog("physical GPU %zu: %s (%llu MiB)%s", s.members.size() - 1, x.name.c_str(),
+         (unsigned long long)(x.local >> 20), s.members.size() == 1 ? " [primary/display]" : "");
+  }
+  if (s.members.size() < 2) {
+    vlog("fewer than two discrete GPUs: pass-through");
+    return;
+  }
+  s.hidden.insert(s.members.begin() + 1, s.members.end());
+}
+
+// ---------------------------------------------------------------------------
+// Intersection of what the member GPUs support.
+template <class T>
+void lim_min(T& a, T b) { a = std::min(a, b); }
+template <class T>
+void lim_max(T& a, T b) { a = std::max(a, b); }
+
+void intersect_limits(VkPhysicalDeviceLimits& a, const VkPhysicalDeviceLimits& b) {
+#define MIN_(f) lim_min(a.f, b.f)
+#define MAX_(f) lim_max(a.f, b.f)
+#define AND_(f) a.f &= b.f
+  MIN_(maxImageDimension1D); MIN_(maxImageDimension2D); MIN_(maxImageDimension3D); MIN_(maxImageDimensionCube);
+  MIN_(maxImageArrayLayers); MIN_(maxTexelBufferElements); MIN_(maxUniformBufferRange); MIN_(maxStorageBufferRange);
+  MIN_(maxPushConstantsSize); MIN_(maxMemoryAllocationCount); MIN_(maxSamplerAllocationCount);
+  MAX_(bufferImageGranularity); MIN_(sparseAddressSpaceSize); MIN_(maxBoundDescriptorSets);
+  MIN_(maxPerStageDescriptorSamplers); MIN_(maxPerStageDescriptorUniformBuffers);
+  MIN_(maxPerStageDescriptorStorageBuffers); MIN_(maxPerStageDescriptorSampledImages);
+  MIN_(maxPerStageDescriptorStorageImages); MIN_(maxPerStageDescriptorInputAttachments); MIN_(maxPerStageResources);
+  MIN_(maxDescriptorSetSamplers); MIN_(maxDescriptorSetUniformBuffers); MIN_(maxDescriptorSetUniformBuffersDynamic);
+  MIN_(maxDescriptorSetStorageBuffers); MIN_(maxDescriptorSetStorageBuffersDynamic);
+  MIN_(maxDescriptorSetSampledImages); MIN_(maxDescriptorSetStorageImages); MIN_(maxDescriptorSetInputAttachments);
+  MIN_(maxVertexInputAttributes); MIN_(maxVertexInputBindings); MIN_(maxVertexInputAttributeOffset);
+  MIN_(maxVertexInputBindingStride); MIN_(maxVertexOutputComponents); MIN_(maxTessellationGenerationLevel);
+  MIN_(maxTessellationPatchSize); MIN_(maxTessellationControlPerVertexInputComponents);
+  MIN_(maxTessellationControlPerVertexOutputComponents); MIN_(maxTessellationControlPerPatchOutputComponents);
+  MIN_(maxTessellationControlTotalOutputComponents); MIN_(maxTessellationEvaluationInputComponents);
+  MIN_(maxTessellationEvaluationOutputComponents); MIN_(maxGeometryShaderInvocations);
+  MIN_(maxGeometryInputComponents); MIN_(maxGeometryOutputComponents); MIN_(maxGeometryOutputVertices);
+  MIN_(maxGeometryTotalOutputComponents); MIN_(maxFragmentInputComponents); MIN_(maxFragmentOutputAttachments);
+  MIN_(maxFragmentDualSrcAttachments); MIN_(maxFragmentCombinedOutputResources); MIN_(maxComputeSharedMemorySize);
+  for (int i = 0; i < 3; ++i) MIN_(maxComputeWorkGroupCount[i]), MIN_(maxComputeWorkGroupSize[i]);
+  MIN_(maxComputeWorkGroupInvocations); MIN_(subPixelPrecisionBits); MIN_(subTexelPrecisionBits);
+  MIN_(mipmapPrecisionBits); MIN_(maxDrawIndexedIndexValue); MIN_(maxDrawIndirectCount); MIN_(maxSamplerLodBias);
+  MIN_(maxSamplerAnisotropy); MIN_(maxViewports); MIN_(maxViewportDimensions[0]); MIN_(maxViewportDimensions[1]);
+  MAX_(viewportBoundsRange[0]); MIN_(viewportBoundsRange[1]); MIN_(viewportSubPixelBits);
+  MAX_(minMemoryMapAlignment); MAX_(minTexelBufferOffsetAlignment); MAX_(minUniformBufferOffsetAlignment);
+  MAX_(minStorageBufferOffsetAlignment); MAX_(minTexelOffset); MIN_(maxTexelOffset); MAX_(minTexelGatherOffset);
+  MIN_(maxTexelGatherOffset); MAX_(minInterpolationOffset); MIN_(maxInterpolationOffset);
+  MIN_(subPixelInterpolationOffsetBits); MIN_(maxFramebufferWidth); MIN_(maxFramebufferHeight);
+  MIN_(maxFramebufferLayers); AND_(framebufferColorSampleCounts); AND_(framebufferDepthSampleCounts);
+  AND_(framebufferStencilSampleCounts); AND_(framebufferNoAttachmentsSampleCounts); MIN_(maxColorAttachments);
+  AND_(sampledImageColorSampleCounts); AND_(sampledImageIntegerSampleCounts); AND_(sampledImageDepthSampleCounts);
+  AND_(sampledImageStencilSampleCounts); AND_(storageImageSampleCounts); MIN_(maxSampleMaskWords);
+  AND_(timestampComputeAndGraphics);  // timestampPeriod: GPU0's, it executes the queries
+  MIN_(maxClipDistances); MIN_(maxCullDistances); MIN_(maxCombinedClipAndCullDistances);
+  MIN_(discreteQueuePriorities); MAX_(pointSizeRange[0]); MIN_(pointSizeRange[1]); MAX_(lineWidthRange[0]);
+  MIN_(lineWidthRange[1]); MAX_(pointSizeGranularity); MAX_(lineWidthGranularity); AND_(strictLines);
+  AND_(standardSampleLocations); MAX_(optimalBufferCopyOffsetAlignment); MAX_(optimalBufferCopyRowPitchAlignment);
+  MAX_(nonCoherentAtomSize);
+#undef MIN_
+#undef MAX_
+#undef AND_
+}
+
+void virtualize_properties(VkPhysicalDeviceProperties& p) {
+  auto get = real<PFN_vkGetPhysicalDeviceProperties>("vkGetPhysicalDeviceProperties");
+  bool same_vendor = true;
+  for (auto pd : others()) {
+    VkPhysicalDeviceProperties o{};
+    get(pd, &o);
+    p.apiVersion = std::min(p.apiVersion, o.apiVersion);
+    same_vendor = same_vendor && o.vendorID == p.vendorID;
+    intersect_limits(p.limits, o.limits);
+  }
+  if (!same_vendor) p.vendorID = 0x5659;  // not a PCI vendor: applications take generic code paths
+  strncpy_s(p.deviceName, kVirtualName, _TRUNCATE);
+}
+
+const FeatStruct* feat_struct(VkStructureType t) {
+  for (auto& f : kFeatStructs)
+    if (f.stype == t) return &f;
+  return nullptr;
+}
+
+void and_bools(void* a, const void* b, size_t from, size_t to) {
+  for (size_t off = from; off + sizeof(VkBool32) <= to; off += sizeof(VkBool32))
+    *reinterpret_cast<VkBool32*>(static_cast<char*>(a) + off) &=
+        *reinterpret_cast<const VkBool32*>(static_cast<const char*>(b) + off);
+}
+
+// The application's chain was filled for GPU0; each other member fills a
+// copy of the known feature structs, and every VkBool32 is ANDed back.
+void intersect_features2(VkPhysicalDeviceFeatures2* app) {
+  auto get = real<PFN_vkGetPhysicalDeviceFeatures2>("vkGetPhysicalDeviceFeatures2");
+  for (auto pd : others()) {
+    std::vector<std::vector<char>> copies;
+    std::vector<VkBaseOutStructure*> src;
+    VkPhysicalDeviceFeatures2 head{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    VkBaseOutStructure* tail = reinterpret_cast<VkBaseOutStructure*>(&head);
+    for (auto* s = static_cast<VkBaseOutStructure*>(app->pNext); s; s = s->pNext) {
+      const FeatStruct* fs = feat_struct(s->sType);
+      if (!fs) {
+        static std::set<int> warned;
+        if (warned.insert(s->sType).second) vlog("feature struct sType %d not intersected (unknown)", s->sType);
+        continue;
+      }
+      copies.emplace_back(fs->size, 0);
+      auto* c = reinterpret_cast<VkBaseOutStructure*>(copies.back().data());
+      c->sType = s->sType;
+      tail->pNext = c;
+      tail = c;
+      src.push_back(s);
+    }
+    get(pd, &head);
+    and_bools(&app->features, &head.features, 0, sizeof(VkPhysicalDeviceFeatures));
+    for (size_t i = 0; i < src.size(); ++i)
+      and_bools(src[i], copies[i].data(), sizeof(VkBaseOutStructure), feat_struct(src[i]->sType)->size);
+  }
+}
+
+std::vector<VkExtensionProperties> device_extensions(VkPhysicalDevice pd) {
+  auto f = real<PFN_vkEnumerateDeviceExtensionProperties>("vkEnumerateDeviceExtensionProperties");
+  uint32_t n = 0;
+  f(pd, nullptr, &n, nullptr);
+  std::vector<VkExtensionProperties> v(n);
+  if (n) f(pd, nullptr, &n, v.data());
+  v.resize(n);
+  return v;
+}
+
+template <class T>
+VkResult fill_out(const std::vector<T>& v, uint32_t* count, T* out) {
+  if (!out) {
+    *count = uint32_t(v.size());
+    return VK_SUCCESS;
+  }
+  uint32_t k = std::min<uint32_t>(*count, uint32_t(v.size()));
+  std::copy(v.begin(), v.begin() + k, out);
+  *count = k;
+  return k < v.size() ? VK_INCOMPLETE : VK_SUCCESS;
+}
+
+}  // namespace
+
+// ===========================================================================
+// Wrapped exports
+extern "C" {
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkEnumeratePhysicalDevices(VkInstance inst, uint32_t* count, VkPhysicalDevice* out) {
+  scan(inst);
+  auto f = real<PFN_vkEnumeratePhysicalDevices>("vkEnumeratePhysicalDevices");
+  auto& s = st();
+  {
+    std::lock_guard lk(s.mu);
+    if (s.hidden.empty()) return f(inst, count, out);
+  }
+  uint32_t n = 0;
+  VkResult r = f(inst, &n, nullptr);
+  if (r != VK_SUCCESS) return r;
+  std::vector<VkPhysicalDevice> all(n);
+  r = f(inst, &n, all.data());
+  if (r < 0) return r;
+  all.resize(n);
+  std::vector<VkPhysicalDevice> vis;
+  std::lock_guard lk(s.mu);
+  vis.push_back(s.members[0]);  // the virtual adapter first: applications usually take the first discrete GPU
+  for (auto pd : all)
+    if (pd != s.members[0] && !s.hidden.count(pd)) vis.push_back(pd);
+  return fill_out(vis, count, out);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkEnumeratePhysicalDeviceGroups(VkInstance inst, uint32_t* count,
+                                                                   VkPhysicalDeviceGroupProperties* out) {
+  scan(inst);
+  auto& s = st();
+  {
+    std::lock_guard lk(s.mu);
+    if (s.hidden.empty())
+      return real<PFN_vkEnumeratePhysicalDeviceGroups>("vkEnumeratePhysicalDeviceGroups")(inst, count, out);
+  }
+  uint32_t n = 0;
+  VkResult r = Vyr_vkEnumeratePhysicalDevices(inst, &n, nullptr);
+  if (r != VK_SUCCESS) return r;
+  std::vector<VkPhysicalDevice> vis(n);
+  Vyr_vkEnumeratePhysicalDevices(inst, &n, vis.data());
+  if (!out) {
+    *count = n;
+    return VK_SUCCESS;
+  }
+  uint32_t k = std::min(*count, n);
+  for (uint32_t i = 0; i < k; ++i) {  // one group per visible device; sType/pNext stay the application's
+    out[i].physicalDeviceCount = 1;
+    out[i].physicalDevices[0] = vis[i];
+    out[i].subsetAllocation = VK_FALSE;
+  }
+  *count = k;
+  return k < n ? VK_INCOMPLETE : VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL Vyr_vkGetPhysicalDeviceProperties(VkPhysicalDevice pd, VkPhysicalDeviceProperties* p) {
+  real<PFN_vkGetPhysicalDeviceProperties>("vkGetPhysicalDeviceProperties")(pd, p);
+  if (is_virtual(pd)) virtualize_properties(*p);
+}
+
+VKAPI_ATTR void VKAPI_CALL Vyr_vkGetPhysicalDeviceProperties2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2* p) {
+  real<PFN_vkGetPhysicalDeviceProperties2>("vkGetPhysicalDeviceProperties2")(pd, p);
+  if (is_virtual(pd)) virtualize_properties(p->properties);
+}
+
+VKAPI_ATTR void VKAPI_CALL Vyr_vkGetPhysicalDeviceFeatures(VkPhysicalDevice pd, VkPhysicalDeviceFeatures* f) {
+  auto get = real<PFN_vkGetPhysicalDeviceFeatures>("vkGetPhysicalDeviceFeatures");
+  get(pd, f);
+  if (!is_virtual(pd)) return;
+  for (auto o : others()) {
+    VkPhysicalDeviceFeatures b{};
+    get(o, &b);
+    and_bools(f, &b, 0, sizeof(*f));
+  }
+}
+
+VKAPI_ATTR void VKAPI_CALL Vyr_vkGetPhysicalDeviceFeatures2(VkPhysicalDevice pd, VkPhysicalDeviceFeatures2* f) {
+  real<PFN_vkGetPhysicalDeviceFeatures2>("vkGetPhysicalDeviceFeatures2")(pd, f);
+  if (is_virtual(pd)) intersect_features2(f);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice pd, const char* layer,
+                                                                        uint32_t* count, VkExtensionProperties* out) {
+  if (layer || !is_virtual(pd))
+    return real<PFN_vkEnumerateDeviceExtensionProperties>("vkEnumerateDeviceExtensionProperties")(pd, layer, count,
+                                                                                                  out);
+  std::vector<VkExtensionProperties> common = device_extensions(pd);
+  for (auto o : others()) {
+    auto ext = device_extensions(o);
+    std::vector<VkExtensionProperties> keep;
+    for (auto& e : common)
+      for (auto& x : ext)
+        if (strcmp(e.extensionName, x.extensionName) == 0) {
+          keep.push_back(e);
+          keep.back().specVersion = std::min(e.specVersion, x.specVersion);
+          break;
+        }
+    common.swap(keep);
+  }
+  return fill_out(common, count, out);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo* ci,
+                                                  const VkAllocationCallbacks* alloc, VkDevice* dev) {
+  auto create = real<PFN_vkCreateDevice>("vkCreateDevice");
+  VkResult r = create(pd, ci, alloc, dev);
+  if (r != VK_SUCCESS || !is_virtual(pd)) return r;
+
+  auto qfp = real<PFN_vkGetPhysicalDeviceQueueFamilyProperties>("vkGetPhysicalDeviceQueueFamilyProperties");
+  auto families = [&](VkPhysicalDevice p) {
+    uint32_t n = 0;
+    qfp(p, &n, nullptr);
+    std::vector<VkQueueFamilyProperties> v(n);
+    qfp(p, &n, v.data());
+    return v;
+  };
+  const auto fam0 = families(pd);
+  constexpr VkQueueFlags kKinds = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+  State::DeviceInfo info;
+  for (auto o : others()) {
+    // Queue families are matched by capability: the indices differ per GPU.
+    const auto fam = families(o);
+    std::map<uint32_t, uint32_t> want;  // member family -> queue count
+    bool ok = true;
+    for (uint32_t i = 0; i < ci->queueCreateInfoCount && ok; ++i) {
+      const auto& q = ci->pQueueCreateInfos[i];
+      VkQueueFlags need = fam0[q.queueFamilyIndex].queueFlags & kKinds;
+      if (need & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) need &= ~VK_QUEUE_TRANSFER_BIT;  // implied
+      int best = -1;
+      for (uint32_t f = 0; f < fam.size(); ++f) {
+        VkQueueFlags have = fam[f].queueFlags & kKinds;
+        if (fam[f].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) have |= VK_QUEUE_TRANSFER_BIT;
+        if ((have & need) != need) continue;
+        if (best < 0 || (have == (need | VK_QUEUE_TRANSFER_BIT) || have == need)) best = int(f);
+        if (have == need || have == (need | VK_QUEUE_TRANSFER_BIT)) break;
+      }
+      if (best < 0) ok = false;
+      else want[best] = std::min(std::max(want[best], q.queueCount), fam[best].queueCount);
+    }
+    std::vector<VkDeviceQueueCreateInfo> qci;
+    static const float prio[64] = {};
+    for (auto& [f, n] : want)
+      qci.push_back({VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, f, std::min<uint32_t>(n, 64), prio});
+    // Only the feature structs travel to the shadow device: other structs of
+    // the chain can name GPU0 objects (e.g. VkDeviceGroupDeviceCreateInfo).
+    std::vector<std::vector<char>> chain;
+    VkBaseOutStructure head{};
+    VkBaseOutStructure* tail = &head;
+    for (auto* s = static_cast<const VkBaseInStructure*>(ci->pNext); s; s = s->pNext) {
+      size_t size = s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 ? sizeof(VkPhysicalDeviceFeatures2) : 0;
+      if (const FeatStruct* fs = feat_struct(s->sType)) size = fs->size;
+      if (!size) continue;
+      chain.emplace_back(reinterpret_cast<const char*>(s), reinterpret_cast<const char*>(s) + size);
+      auto* c = reinterpret_cast<VkBaseOutStructure*>(chain.back().data());
+      c->pNext = nullptr;
+      tail->pNext = c;
+      tail = c;
+    }
+    VkDeviceCreateInfo sci = *ci;
+    sci.pNext = head.pNext;
+    sci.queueCreateInfoCount = uint32_t(qci.size());
+    sci.pQueueCreateInfos = qci.data();
+    VkDevice sd = VK_NULL_HANDLE;
+    VkResult sr = ok ? create(o, &sci, alloc, &sd) : VK_ERROR_FEATURE_NOT_PRESENT;
+    if (sr == VK_SUCCESS) info.shadows.push_back(sd);
+    else vlog("shadow device on a member GPU failed (VkResult %d): that GPU is not used", sr);
+  }
+  vlog("vkCreateDevice on %s: application device on GPU0, %zu shadow device(s) on the other GPU(s); "
+       "stage 1: all work executes on GPU0", kVirtualName, info.shadows.size());
+  auto& s = st();
+  std::lock_guard lk(s.mu);
+  s.devices[*dev] = std::move(info);
+  return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyDevice(VkDevice dev, const VkAllocationCallbacks* alloc) {
+  std::vector<VkDevice> shadows;
+  {
+    auto& s = st();
+    std::lock_guard lk(s.mu);
+    auto it = s.devices.find(dev);
+    if (it != s.devices.end()) {
+      shadows = it->second.shadows;
+      s.devices.erase(it);
+    }
+  }
+  auto gdpa = real<PFN_vkGetDeviceProcAddr>("vkGetDeviceProcAddr");
+  for (auto sd : shadows) {
+    auto wait = reinterpret_cast<PFN_vkDeviceWaitIdle>(gdpa(sd, "vkDeviceWaitIdle"));
+    auto destroy = reinterpret_cast<PFN_vkDestroyDevice>(gdpa(sd, "vkDestroyDevice"));
+    if (wait) wait(sd);
+    if (destroy) destroy(sd, alloc);
+  }
+  real<PFN_vkDestroyDevice>("vkDestroyDevice")(dev, alloc);
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Vyr_vkGetDeviceProcAddr(VkDevice dev, const char* name);
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Vyr_vkGetInstanceProcAddr(VkInstance inst, const char* name) {
+  static const std::pair<const char*, PFN_vkVoidFunction> kOwn[] = {
+      {"vkGetInstanceProcAddr", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetInstanceProcAddr)},
+      {"vkGetDeviceProcAddr", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetDeviceProcAddr)},
+      {"vkEnumeratePhysicalDevices", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkEnumeratePhysicalDevices)},
+      {"vkEnumeratePhysicalDeviceGroups", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkEnumeratePhysicalDeviceGroups)},
+      {"vkEnumeratePhysicalDeviceGroupsKHR", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkEnumeratePhysicalDeviceGroups)},
+      {"vkGetPhysicalDeviceProperties", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetPhysicalDeviceProperties)},
+      {"vkGetPhysicalDeviceProperties2", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetPhysicalDeviceProperties2)},
+      {"vkGetPhysicalDeviceProperties2KHR", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetPhysicalDeviceProperties2)},
+      {"vkGetPhysicalDeviceFeatures", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetPhysicalDeviceFeatures)},
+      {"vkGetPhysicalDeviceFeatures2", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetPhysicalDeviceFeatures2)},
+      {"vkGetPhysicalDeviceFeatures2KHR", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetPhysicalDeviceFeatures2)},
+      {"vkEnumerateDeviceExtensionProperties",
+       reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkEnumerateDeviceExtensionProperties)},
+      {"vkCreateDevice", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCreateDevice)},
+      {"vkDestroyDevice", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkDestroyDevice)},
+  };
+  if (name)
+    for (auto& [n, f] : kOwn)
+      if (strcmp(name, n) == 0) {
+        // The loader returns NULL for instance-level functions without an instance.
+        return inst || strcmp(name, "vkGetInstanceProcAddr") == 0 ? f : nullptr;
+      }
+  return real<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr")(inst, name);
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Vyr_vkGetDeviceProcAddr(VkDevice dev, const char* name) {
+  PFN_vkVoidFunction f = real<PFN_vkGetDeviceProcAddr>("vkGetDeviceProcAddr")(dev, name);
+  if (!f || !name) return f;
+  if (strcmp(name, "vkGetDeviceProcAddr") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetDeviceProcAddr);
+  if (strcmp(name, "vkDestroyDevice") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkDestroyDevice);
+  return f;
+}
+
+// Marker export (see gen_vk_exports.py); returns the shim stage.
+int VyrGPU_VulkanShim() { return 1; }
+
+}  // extern "C"
+
+BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
+  if (reason != DLL_PROCESS_ATTACH) return TRUE;
+  wchar_t exe[MAX_PATH], sys[MAX_PATH];
+  GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  g_exe_dir = exe;
+  g_exe_dir = g_exe_dir.substr(0, g_exe_dir.find_last_of(L"\\/") + 1);
+  GetSystemDirectoryW(sys, MAX_PATH);
+  g_real = LoadLibraryExW((std::wstring(sys) + L"\\vulkan-1.dll").c_str(), nullptr, 0);
+  if (!g_real) return FALSE;
+  int missing = 0;
+  for (size_t i = 0; i < sizeof(kTrampNames) / sizeof(kTrampNames[0]); ++i) {
+    vyr_vk_tramp_table[i] = reinterpret_cast<void*>(GetProcAddress(g_real, kTrampNames[i]));
+    missing += !vyr_vk_tramp_table[i];
+  }
+  vlog("Vulkan shim loaded into %ls (pid %lu)%s", exe, GetCurrentProcessId(),
+       missing ? ", some loader exports missing" : "");
+  return TRUE;
+}

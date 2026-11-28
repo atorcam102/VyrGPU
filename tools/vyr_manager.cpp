@@ -127,6 +127,16 @@ bool pe_walk(const BYTE* base, bool* x64, NameSink sink, void* ctx) {
           mod[k] = 0;
           sink(mod, ctx);
         }
+      // Exported names starting with "VyrGPU_" mark VyrGPU's own DLLs (the Vulkan shim).
+      auto* names = reinterpret_cast<const DWORD*>(base + e->AddressOfNames);
+      for (DWORD i = 0; i < e->NumberOfNames && i < 4096; ++i) {
+        const char* n = reinterpret_cast<const char*>(base + names[i]);
+        if (strncmp(n, "VyrGPU_", 7) == 0) {
+          char tag[64] = "exp:";
+          strncat_s(tag, n, _TRUNCATE);
+          sink(tag, ctx);
+        }
+      }
     }
     return true;
   } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -157,6 +167,13 @@ struct App {
 };
 
 const char* kLayerFiles[] = {"vyrgpu.dll", "dxgi.dll", "d3d12.dll", "d3d11.dll"};
+// Vulkan shim: built only when the Vulkan SDK is available, installed when present.
+const char* kOptionalFiles[] = {"vulkan-1.dll"};
+std::vector<std::string> all_layer_names() {
+  std::vector<std::string> v(std::begin(kLayerFiles), std::end(kLayerFiles));
+  v.insert(v.end(), std::begin(kOptionalFiles), std::end(kOptionalFiles));
+  return v;
+}
 const char* kLayerOutputs[] = {"vyrgpu.log", "vyrgpu_stats.json", "vyrgpu_fps.csv"};
 constexpr const char* kManifest = "vyrgpu_manifest.txt";
 
@@ -240,7 +257,7 @@ fs::path choose_exe(const fs::path& dir) {
 
 bool imports_vyrgpu(const fs::path& dll) {
   auto pe = inspect_pe(dll);
-  return pe.ok && (pe.dlls.count("vyrgpu.dll") || pe.dlls.count("fwd:vyrgpu"));
+  return pe.ok && (pe.dlls.count("vyrgpu.dll") || pe.dlls.count("fwd:vyrgpu") || pe.dlls.count("exp:vyrgpu_vulkanshim"));
 }
 
 std::map<std::string, uint64_t> read_manifest(const fs::path& dir) {
@@ -265,10 +282,10 @@ std::string layer_state(const fs::path& dir) {
   }
   bool any_ours = false;
   std::vector<std::string> foreign;
-  for (auto* f : kLayerFiles) {
+  for (auto& f : all_layer_names()) {
     fs::path p = dir / f;
     if (!fs::exists(p)) continue;
-    if (std::string(f) == "vyrgpu.dll" || imports_vyrgpu(p)) any_ours = true;
+    if (f == "vyrgpu.dll" || imports_vyrgpu(p)) any_ours = true;
     else foreign.push_back(f);
   }
   if (!foreign.empty()) {
@@ -279,6 +296,22 @@ std::string layer_state(const fs::path& dir) {
   return any_ours ? "on (manual copy)" : "off";
 }
 
+// Case-insensitive search for an ASCII string in a file, read in chunks.
+bool file_contains(const fs::path& p, const std::string& needle) {
+  std::ifstream f(p, std::ios::binary);
+  if (!f || needle.empty()) return false;
+  const std::string n = lower(needle);
+  std::string carry;
+  std::vector<char> buf(1 << 20);
+  while (f) {
+    f.read(buf.data(), std::streamsize(buf.size()));
+    std::string chunk = carry + lower(std::string(buf.data(), size_t(f.gcount())));
+    if (chunk.find(n) != std::string::npos) return true;
+    carry = chunk.size() >= n.size() ? chunk.substr(chunk.size() - (n.size() - 1)) : chunk;
+  }
+  return false;
+}
+
 void analyse(App& a) {
   if (a.exe.empty()) a.exe = choose_exe(a.dir);
   a.anticheat = find_anticheat(a.dir);
@@ -287,13 +320,15 @@ void analyse(App& a) {
   auto pe = inspect_pe(a.exe);
   a.x64 = pe.x64;
   add_apis_from(pe.dlls, a.apis);
+  // Vulkan applications usually load the loader at run time (no import entry).
+  if (file_contains(a.exe, "vulkan-1.dll")) a.apis.insert("Vulkan");
   std::error_code ec;
   int scanned = 0;
   for (auto& e : fs::directory_iterator(ed, ec)) {  // engines load the API from their own DLLs
     std::string n = lower_name(e.path());
     if (n.size() < 5 || n.substr(n.size() - 4) != ".dll" || ++scanned > 80) continue;
     bool ours = false;
-    for (auto* f : kLayerFiles) ours |= n == f;
+    for (auto& f : all_layer_names()) ours |= n == f;
     if (!ours) add_apis_from(inspect_pe(e.path()).dlls, a.apis);
   }
   if (fs::exists(ed / "D3D12" / "D3D12Core.dll")) a.apis.insert("D3D12");
@@ -406,7 +441,7 @@ std::string verdict(const App& a) {
            : a.engine == "Unreal" ? "D3D12 (Unreal: launch with -dx12)"
                                   : "D3D12";
   if (a.apis.count("D3D11")) return "D3D11 only: runs on GPU0, no gain yet";
-  if (a.apis.count("Vulkan")) return "Vulkan: not supported yet";
+  if (a.apis.count("Vulkan")) return "Vulkan: shown as the virtual GPU, work still runs on GPU0 (stage 1)";
   return "no D3D12 found";
 }
 
@@ -557,9 +592,12 @@ int cmd_enable(const std::string& target, const std::string& mode, const std::st
     }
   std::map<std::string, uint64_t> man;
   std::error_code ec;
-  for (auto* f : kLayerFiles) {
+  std::vector<std::string> files(std::begin(kLayerFiles), std::end(kLayerFiles));
+  for (auto* f : kOptionalFiles)
+    if (fs::exists(src / f)) files.push_back(f);
+  for (auto& f : files) {
     if (!fs::copy_file(src / f, dst / f, fs::copy_options::overwrite_existing, ec)) {
-      fprintf(stderr, "\ncopy %s failed: %s\n", f, ec.message().c_str());
+      fprintf(stderr, "\ncopy %s failed: %s\n", f.c_str(), ec.message().c_str());
       return 6;
     }
     man[f] = file_hash(dst / f);
@@ -597,11 +635,11 @@ int cmd_disable(const std::string& target) {
   int removed = 0, kept = 0;
   if (man.empty()) {
     // Manual copy (no manifest): only files that are recognisably VyrGPU's.
-    for (auto* f : kLayerFiles) {
+    for (auto& f : all_layer_names()) {
       fs::path p = dst / f;
       if (!fs::exists(p)) continue;
-      if (std::string(f) == "vyrgpu.dll" || imports_vyrgpu(p)) removed += fs::remove(p, ec);
-      else ++kept, printf("  kept %s (not from VyrGPU)\n", f);
+      if (f == "vyrgpu.dll" || imports_vyrgpu(p)) removed += fs::remove(p, ec);
+      else ++kept, printf("  kept %s (not from VyrGPU)\n", f.c_str());
     }
   } else {
     for (auto& [f, h] : man) {
