@@ -85,7 +85,8 @@ These figures measure API coverage and criteria, not speed.
 
 Requirements: Windows 10/11 x64, Visual Studio 2022 or Build Tools (MSVC,
 MASM), Windows SDK 10.0.26100, CMake ≥ 3.24, Ninja, Python 3.10+. No CUDA
-toolkit is needed.
+toolkit is needed. The Vulkan SDK is optional: without it the Vulkan shim is
+not built and everything else is.
 
 ```powershell
 git clone https://github.com/atorcam102/VyrGPU.git
@@ -94,7 +95,8 @@ cd VyrGPU
 ```
 
 Outputs: `build/bin/` (tools, `dx12_spin`) and `build/layer_bin/`
-(`vyrgpu.dll`, `dxgi.dll`, `d3d12.dll`).
+(`vyrgpu.dll`, `dxgi.dll`, `d3d12.dll`, `d3d11.dll`, and `vulkan-1.dll` when
+the Vulkan SDK is installed).
 
 ## Tools
 
@@ -137,6 +139,12 @@ VyrGPU virtualizes Direct3D 12. Many Unity and Unreal games start in D3D11:
 - Unreal: add `-dx12` to the launch options.
 
 D3D11 and D3D11On12 work runs on the primary GPU.
+
+Vulkan (stage 1): the app-local `vulkan-1.dll` shows the GPUs as one device,
+"VyrGPU Virtual Graphics Adapter", with only the features and extensions
+that every member GPU supports. All Vulkan work still runs on GPU0; the
+second GPU holds an idle shadow device. Splitting Vulkan work across GPUs is
+the next stage (see ROADMAP).
 
 Settings come from environment variables or from `vyrgpu.ini` next to the
 executable (`[vyrgpu]` section, same names; the environment wins):

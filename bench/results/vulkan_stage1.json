@@ -1,0 +1,45 @@
+{
+  "component": "app-local vulkan-1.dll shim (layer/vk), stage 1",
+  "date": "2026-11-28",
+  "hardware": "RTX 5070 Ti 16 GB (display) + RTX 2060 6 GB (PCIe 3.0 x1) + AMD Radeon integrated GPU, NVIDIA driver 621.24, Vulkan loader from System32, Vulkan SDK 1.4.363",
+  "stage": "identity only: the two discrete GPUs are presented as one physical device; all work executes on GPU0; GPU1 holds an idle shadow device",
+  "applications": "vulkaninfoSDK.exe and vkcube.exe from the Vulkan SDK, unmodified, copied into a folder with the shim (installed by vyr_manager for vkcube)",
+  "enumeration": {
+    "tag": "MEASURED",
+    "native": ["NVIDIA GeForce RTX 5070 Ti", "AMD Radeon(TM) Graphics", "NVIDIA GeForce RTX 2060"],
+    "through_shim": ["VyrGPU Virtual Graphics Adapter", "AMD Radeon(TM) Graphics"],
+    "integrated_gpu": "left visible and untouched; not a member of the virtual device"
+  },
+  "device_extensions": {
+    "tag": "MEASURED",
+    "rtx_5070_ti": 295,
+    "rtx_2060": 286,
+    "virtual_device": 286,
+    "note": "intersection by name, lowest specVersion"
+  },
+  "boolean_capabilities_reported_true_by_vulkaninfo": {
+    "tag": "MEASURED",
+    "rtx_5070_ti": 449,
+    "rtx_2060": 440,
+    "true_on_both": 440,
+    "virtual_device": 442,
+    "lost_from_common": 0,
+    "true_on_virtual_but_not_on_rtx_2060": ["meshAndTaskShaderDerivatives", "primitiveFragmentShadingRateWithMultipleViewports"],
+    "explanation": "all feature structs are intersected (270 core VkBool32-only feature structs generated from vk.xml). The two remaining entries are properties (VkPhysicalDeviceComputeShaderDerivativesPropertiesKHR, VkPhysicalDeviceFragmentShadingRatePropertiesKHR); stage 1 intersects VkPhysicalDeviceLimits but not the extension property structs"
+  },
+  "vkcube": {
+    "tag": "MEASURED",
+    "frames": 600,
+    "selected_gpu": "VyrGPU Virtual Graphics Adapter (DiscreteGpu, apiVersion 1.4.357)",
+    "exit_code": 0,
+    "shadow_devices_created": 1,
+    "native_exit_code": 0
+  },
+  "vyr_manager": "detects vkcube as Vulkan (run-time loader load found in the executable), installs the shim with --force (no gain at stage 1) and removes every file it wrote on disable",
+  "not_done": [
+    "object mirroring on GPU1 (stage 2)",
+    "AFR with cross-GPU present (stage 3)",
+    "intersection of extension property structs",
+    "memory heaps: GPU0's are reported (correct while only GPU0 executes)"
+  ]
+}

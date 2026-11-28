@@ -373,6 +373,31 @@ full rate. With replay enabled, 2414 lists (138058 commands) were replayed.
 
 Still open: gameplay and a GPU-bound Unreal scene.
 
+### 4f. Vulkan shim, stage 1 (`vulkan_stage1.json`)
+
+Unmodified `vulkaninfo` and `vkcube` from the Vulkan SDK 1.4.363, run with
+the app-local `vulkan-1.dll` (MEASURED):
+
+- Natively the loader lists the RTX 5070 Ti, the AMD integrated GPU and the
+  RTX 2060. Through the shim it lists **"VyrGPU Virtual Graphics Adapter"**
+  and the integrated GPU, which is not a member.
+- Device extensions: 295 on the RTX 5070 Ti, 286 on the RTX 2060, and 286 on
+  the virtual device (the intersection).
+- Boolean capabilities reported `true` by `vulkaninfo`:
+  - 449 on the RTX 5070 Ti, 440 on the RTX 2060, 440 on both;
+  - none of the common ones is lost on the virtual device;
+  - two remain `true` on the virtual device although the RTX 2060 lacks
+    them. They are properties, not features
+    (`meshAndTaskShaderDerivatives`,
+    `primitiveFragmentShadingRateWithMultipleViewports`). Stage 1 does not
+    intersect extension property structs yet.
+- `vkcube --c 600` selects "VyrGPU Virtual Graphics Adapter", renders 600
+  frames and exits with code 0, as it does natively. The shadow device on
+  the RTX 2060 is created and destroyed cleanly.
+
+At this stage every Vulkan command runs on the RTX 5070 Ti, so there is no
+speed-up and none is claimed.
+
 ### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)
 
 Source: github.com/microsoft/DirectX-Graphics-Samples at commit `68a2b1e9`, D3D12HelloWorld.

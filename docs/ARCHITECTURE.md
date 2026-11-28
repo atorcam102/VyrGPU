@@ -92,6 +92,33 @@ transferred yet.
 Configuration: environment variables, or `vyrgpu.ini` next to the
 executable (section `[vyrgpu]`, same key names; the environment wins).
 
+### Vulkan shim (`layer/vk/`)
+An app-local `vulkan-1.dll`. Windows' DLL search order finds it before
+System32's loader, for that application only.
+- It loads the real loader by full path. All 265 loader exports are kept:
+  254 jump straight to the real loader, 11 are implemented by the shim.
+- No implicit layer, registry key or environment variable is used. Implicit
+  layers would load into every Vulkan process, which AGENTS.md rule 5
+  forbids.
+
+Stage 1, done:
+- The discrete GPUs are chosen like the D3D12 layer does: the GPU driving
+  the display first (matched through DXGI by LUID), then by VRAM.
+- They are presented as the first physical device, named "VyrGPU Virtual
+  Graphics Adapter":
+  - features: every `VkBool32` of the core feature structs is ANDed (270
+    structs generated from `vk.xml`);
+  - extensions: intersected by name, with the lowest `specVersion`;
+  - `VkPhysicalDeviceLimits`: field by field, the most restrictive value.
+- `vkCreateDevice` creates the application's device on GPU0, and a shadow
+  device on each other member. Queue families are matched by capability,
+  and only the feature structs are copied into the shadow device's chain.
+
+Next stages:
+- Stage 2: mirroring through per-GPU handle maps (the application's handles
+  stay GPU0's real handles).
+- Stage 3: AFR.
+
 ### Per-application installer (`tools/vyr_manager`)
 `vyr_manager gpus | scan | status | enable | disable`.
 - Scan: finds the GPUs and the Steam and Epic libraries. For each game it
