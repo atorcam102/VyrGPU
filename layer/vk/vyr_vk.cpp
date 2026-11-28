@@ -10,13 +10,18 @@
 // supports: features and extensions are intersected, limits are the most
 // restrictive. vkCreateDevice creates the application's device on GPU0 and a
 // shadow device with the same features on every other member. All work still
-// executes on GPU0; mirroring and AFR come in the next stages.
+// executes on GPU0.
+//
+// Stage 2 (VYR_MODE=broadcast, see vk_mirror.*): every object is mirrored on
+// the other GPUs and every submission executes on all of them. The virtual
+// device then also hides what cannot be mirrored (device addresses) and
+// reports the smallest device-local heap, since every resource exists on
+// every GPU.
 #include <windows.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
-#define VK_NO_PROTOTYPES
-#include <vulkan/vulkan.h>
+#include "vk_mirror.h"
 
 #include <algorithm>
 #include <cstdarg>
@@ -45,10 +50,10 @@ const FeatStruct kFeatStructs[] = {
 };
 
 constexpr char kVirtualName[] = "VyrGPU Virtual Graphics Adapter";
-constexpr int kMaxGpus = 4;
+using vyrvk::kMaxGpus;
 
-HMODULE g_real = nullptr;
 std::wstring g_exe_dir;
+#define g_real g_vk_real
 
 // ---------------------------------------------------------------------------
 // Settings: environment first, then vyrgpu.ini next to the executable (same
@@ -65,6 +70,11 @@ std::string setting(const char* name) {
   return out;
 }
 
+}  // namespace
+
+HMODULE g_vk_real = nullptr;
+
+namespace vyrvk {
 void vlog(const char* fmt, ...) {
   static std::mutex mu;
   char msg[1024];
@@ -85,6 +95,10 @@ void vlog(const char* fmt, ...) {
     fclose(f);
   }
 }
+}  // namespace vyrvk
+
+namespace {
+using vyrvk::vlog;
 
 template <class T>
 T real(const char* name) {
@@ -100,12 +114,19 @@ struct State {
   std::set<VkPhysicalDevice> hidden;      // members[1..]
   struct DeviceInfo {
     std::vector<VkDevice> shadows;
+    vyrvk::Dev* mirror = nullptr;
   };
   std::map<VkDevice, DeviceInfo> devices;
 };
 State& st() {
   static State s;
   return s;
+}
+
+// VYR_MODE=broadcast: stage 2 mirroring. Any other mode: stage 1 (GPU0 executes).
+bool mirror_mode() {
+  static int m = setting("VYR_MODE") == "broadcast" ? 1 : 0;
+  return m != 0;
 }
 
 bool is_virtual(VkPhysicalDevice pd) {
@@ -163,7 +184,12 @@ void scan(VkInstance inst) {
     VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
     VkPhysicalDeviceProperties2 p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
     props2(pd, &p);
-    if (p.properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) continue;
+    vlog("loader device: %s (type %d)", p.properties.deviceName, int(p.properties.deviceType));
+    // Integrated GPUs add little and share system memory; VYR_VK_INTEGRATED=1
+    // admits them anyway, to test mirroring across vendors with one discrete GPU.
+    const bool integrated_ok =
+        p.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && setting("VYR_VK_INTEGRATED") == "1";
+    if (p.properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && !integrated_ok) continue;
     VkPhysicalDeviceMemoryProperties m{};
     mem(pd, &m);
     VkDeviceSize local = 0;
@@ -401,7 +427,52 @@ VKAPI_ATTR void VKAPI_CALL Vyr_vkGetPhysicalDeviceFeatures(VkPhysicalDevice pd, 
 
 VKAPI_ATTR void VKAPI_CALL Vyr_vkGetPhysicalDeviceFeatures2(VkPhysicalDevice pd, VkPhysicalDeviceFeatures2* f) {
   real<PFN_vkGetPhysicalDeviceFeatures2>("vkGetPhysicalDeviceFeatures2")(pd, f);
-  if (is_virtual(pd)) intersect_features2(f);
+  if (!is_virtual(pd)) return;
+  intersect_features2(f);
+  if (!mirror_mode()) return;
+  // A device address read by a shader cannot be translated between GPUs.
+  for (auto* s = static_cast<VkBaseOutStructure*>(f->pNext); s; s = s->pNext) {
+    if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) {
+      auto* v = reinterpret_cast<VkPhysicalDeviceVulkan12Features*>(s);
+      v->bufferDeviceAddress = v->bufferDeviceAddressCaptureReplay = v->bufferDeviceAddressMultiDevice = VK_FALSE;
+    } else if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES) {
+      auto* v = reinterpret_cast<VkPhysicalDeviceBufferDeviceAddressFeatures*>(s);
+      v->bufferDeviceAddress = v->bufferDeviceAddressCaptureReplay = v->bufferDeviceAddressMultiDevice = VK_FALSE;
+    } else if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_EXT) {
+      auto* v = reinterpret_cast<VkPhysicalDeviceBufferDeviceAddressFeaturesEXT*>(s);
+      v->bufferDeviceAddress = v->bufferDeviceAddressCaptureReplay = v->bufferDeviceAddressMultiDevice = VK_FALSE;
+    }
+  }
+}
+
+// Mirror mode: every resource exists on every GPU, so a device-local heap is
+// as large as the smallest device-local heap of the members.
+void virtualize_memory(VkPhysicalDevice pd, VkPhysicalDeviceMemoryProperties& m) {
+  if (!mirror_mode()) return;
+  auto get = real<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties");
+  for (auto o : others()) {
+    VkPhysicalDeviceMemoryProperties mo{};
+    get(o, &mo);
+    VkDeviceSize local = 0;
+    for (uint32_t h = 0; h < mo.memoryHeapCount; ++h)
+      if (mo.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) local = std::max(local, mo.memoryHeaps[h].size);
+    for (uint32_t h = 0; h < m.memoryHeapCount; ++h)
+      if (m.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT && local)
+        m.memoryHeaps[h].size = std::min(m.memoryHeaps[h].size, local);
+  }
+  (void)pd;
+}
+
+VKAPI_ATTR void VKAPI_CALL Vyr_vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice pd,
+                                                                    VkPhysicalDeviceMemoryProperties* m) {
+  real<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties")(pd, m);
+  if (is_virtual(pd)) virtualize_memory(pd, *m);
+}
+
+VKAPI_ATTR void VKAPI_CALL Vyr_vkGetPhysicalDeviceMemoryProperties2(VkPhysicalDevice pd,
+                                                                     VkPhysicalDeviceMemoryProperties2* m) {
+  real<PFN_vkGetPhysicalDeviceMemoryProperties2>("vkGetPhysicalDeviceMemoryProperties2")(pd, m);
+  if (is_virtual(pd)) virtualize_memory(pd, m->memoryProperties);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice pd, const char* layer,
@@ -421,6 +492,24 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkEnumerateDeviceExtensionProperties(VkPhysic
           break;
         }
     common.swap(keep);
+  }
+  if (mirror_mode()) {
+    static const char* const kAlsoHidden[] = {
+        "VK_KHR_buffer_device_address", "VK_EXT_buffer_device_address", "VK_KHR_ray_query", "VK_NV_ray_tracing",
+        "VK_KHR_ray_tracing_position_fetch", "VK_NV_ray_tracing_motion_blur", "VK_NV_displacement_micromap",
+        "VK_KHR_external_memory_win32", "VK_KHR_external_semaphore_win32", "VK_KHR_external_fence_win32",
+        "VK_NV_external_memory_win32", "VK_KHR_win32_keyed_mutex", "VK_NV_win32_keyed_mutex", "VK_NVX_binary_import",
+        "VK_NVX_image_view_handle", "VK_EXT_shader_object"};
+    auto hidden = [](const char* n) {
+      for (auto* h : vyrvk::kHiddenExtensions)
+        if (strcmp(h, n) == 0) return true;
+      for (auto* h : kAlsoHidden)
+        if (strcmp(h, n) == 0) return true;
+      return false;
+    };
+    common.erase(std::remove_if(common.begin(), common.end(),
+                                [&](const VkExtensionProperties& e) { return hidden(e.extensionName); }),
+                 common.end());
   }
   return fill_out(common, count, out);
 }
@@ -442,6 +531,8 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkD
   const auto fam0 = families(pd);
   constexpr VkQueueFlags kKinds = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
   State::DeviceInfo info;
+  std::vector<VkPhysicalDevice> shadow_pd;
+  std::vector<std::vector<uint32_t>> shadow_qf;
   for (auto o : others()) {
     // Queue families are matched by capability: the indices differ per GPU.
     const auto fam = families(o);
@@ -487,11 +578,75 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkD
     sci.pQueueCreateInfos = qci.data();
     VkDevice sd = VK_NULL_HANDLE;
     VkResult sr = ok ? create(o, &sci, alloc, &sd) : VK_ERROR_FEATURE_NOT_PRESENT;
-    if (sr == VK_SUCCESS) info.shadows.push_back(sd);
-    else vlog("shadow device on a member GPU failed (VkResult %d): that GPU is not used", sr);
+    if (sr == VK_SUCCESS) {
+      info.shadows.push_back(sd);
+      shadow_pd.push_back(o);
+      // GPU0 family -> member family, for every family (command pools may name any).
+      std::vector<uint32_t> qmap(fam0.size(), 0);
+      for (uint32_t f0 = 0; f0 < fam0.size(); ++f0) {
+        VkQueueFlags need = fam0[f0].queueFlags & kKinds;
+        uint32_t best = 0;
+        bool found = false;
+        for (uint32_t f = 0; f < fam.size() && !found; ++f)
+          if ((fam[f].queueFlags & kKinds) == need) best = f, found = true;
+        for (uint32_t f = 0; f < fam.size() && !found; ++f)
+          if (((fam[f].queueFlags & kKinds) & need) == need) best = f, found = true;
+        qmap[f0] = best;
+      }
+      for (auto& [f, n] : want) (void)n;
+      shadow_qf.push_back(qmap);
+    } else {
+      vlog("shadow device on a member GPU failed (VkResult %d): that GPU is not used", sr);
+    }
   }
-  vlog("vkCreateDevice on %s: application device on GPU0, %zu shadow device(s) on the other GPU(s); "
-       "stage 1: all work executes on GPU0", kVirtualName, info.shadows.size());
+  if (mirror_mode() && !info.shadows.empty()) {
+    auto* d = new vyrvk::Dev();
+    d->n = 1 + int(info.shadows.size());
+    d->mirror = true;
+    d->dev[0] = *dev;
+    d->pd[0] = pd;
+    auto gdpa = real<PFN_vkGetDeviceProcAddr>("vkGetDeviceProcAddr");
+    auto memprops = real<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties");
+    VkPhysicalDeviceMemoryProperties m0{};
+    memprops(pd, &m0);
+    for (uint32_t i = 0; i < m0.memoryTypeCount; ++i) d->mt_flags.push_back(m0.memoryTypes[i].propertyFlags);
+    for (int g = 0; g < d->n; ++g) {
+      if (g) {
+        d->dev[g] = info.shadows[g - 1];
+        d->pd[g] = shadow_pd[g - 1];
+        d->qf_map[g] = shadow_qf[g - 1];
+        for (auto& q : families(d->pd[g])) d->qf_count[g].push_back(q.queueCount);
+        VkPhysicalDeviceMemoryProperties mg{};
+        memprops(d->pd[g], &mg);
+        for (uint32_t i = 0; i < mg.memoryTypeCount; ++i) d->mt_flags_g[g].push_back(mg.memoryTypes[i].propertyFlags);
+        // GPU0 memory type -> member type with the same host/device properties.
+        constexpr VkMemoryPropertyFlags kMask = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                                                VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        for (uint32_t i = 0; i < m0.memoryTypeCount; ++i) {
+          VkMemoryPropertyFlags want = m0.memoryTypes[i].propertyFlags & kMask;
+          uint32_t best = UINT32_MAX;
+          for (uint32_t k = 0; k < mg.memoryTypeCount && best == UINT32_MAX; ++k)
+            if ((mg.memoryTypes[k].propertyFlags & kMask) == want) best = k;
+          for (uint32_t k = 0; k < mg.memoryTypeCount && best == UINT32_MAX; ++k)
+            if ((mg.memoryTypes[k].propertyFlags & want) == want) best = k;
+          d->mt_map[g].push_back(best);
+        }
+      }
+      vyrvk::load_fns(d->fn[g], gdpa, d->dev[g]);
+      // Dispatchable objects must come from the loader's entry points, which
+      // stamp the dispatch key into them; the driver's own entry points do not.
+      d->fn[g].vkAllocateCommandBuffers = real<PFN_vkAllocateCommandBuffers>("vkAllocateCommandBuffers");
+      d->fn[g].vkGetDeviceQueue = real<PFN_vkGetDeviceQueue>("vkGetDeviceQueue");
+      d->fn[g].vkGetDeviceQueue2 = real<PFN_vkGetDeviceQueue2>("vkGetDeviceQueue2");
+    }
+    vyrvk::register_dev(d);
+    info.mirror = d;
+  }
+  vlog("vkCreateDevice on %s: application device on GPU0, %zu shadow device(s) on the other GPU(s); %s",
+       kVirtualName, info.shadows.size(),
+       info.mirror ? "stage 2 (VYR_MODE=broadcast): every object mirrored, every submission runs on all GPUs"
+                   : "stage 1: all work executes on GPU0");
   auto& s = st();
   std::lock_guard lk(s.mu);
   s.devices[*dev] = std::move(info);
@@ -500,14 +655,20 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkD
 
 VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyDevice(VkDevice dev, const VkAllocationCallbacks* alloc) {
   std::vector<VkDevice> shadows;
+  vyrvk::Dev* mirror = nullptr;
   {
     auto& s = st();
     std::lock_guard lk(s.mu);
     auto it = s.devices.find(dev);
     if (it != s.devices.end()) {
       shadows = it->second.shadows;
+      mirror = it->second.mirror;
       s.devices.erase(it);
     }
+  }
+  if (mirror) {
+    vyrvk::unregister_dev(mirror);
+    delete mirror;
   }
   auto gdpa = real<PFN_vkGetDeviceProcAddr>("vkGetDeviceProcAddr");
   for (auto sd : shadows) {
@@ -538,6 +699,12 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Vyr_vkGetInstanceProcAddr(VkInstance in
        reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkEnumerateDeviceExtensionProperties)},
       {"vkCreateDevice", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCreateDevice)},
       {"vkDestroyDevice", reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkDestroyDevice)},
+      {"vkGetPhysicalDeviceMemoryProperties",
+       reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetPhysicalDeviceMemoryProperties)},
+      {"vkGetPhysicalDeviceMemoryProperties2",
+       reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetPhysicalDeviceMemoryProperties2)},
+      {"vkGetPhysicalDeviceMemoryProperties2KHR",
+       reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetPhysicalDeviceMemoryProperties2)},
   };
   if (name)
     for (auto& [n, f] : kOwn)
@@ -545,7 +712,15 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Vyr_vkGetInstanceProcAddr(VkInstance in
         // The loader returns NULL for instance-level functions without an instance.
         return inst || strcmp(name, "vkGetInstanceProcAddr") == 0 ? f : nullptr;
       }
-  return real<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr")(inst, name);
+  PFN_vkVoidFunction r = real<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr")(inst, name);
+  if (r && name && mirror_mode()) {
+    int idx = -1;
+    if (PFN_vkVoidFunction w = vyrvk::wrapped_fn(name, &idx)) {
+      vyrvk::g_fallback[idx] = reinterpret_cast<void*>(r);  // the loader's entry point, for non-virtual devices
+      return w;
+    }
+  }
+  return r;
 }
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Vyr_vkGetDeviceProcAddr(VkDevice dev, const char* name) {
@@ -553,6 +728,9 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Vyr_vkGetDeviceProcAddr(VkDevice dev, c
   if (!f || !name) return f;
   if (strcmp(name, "vkGetDeviceProcAddr") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetDeviceProcAddr);
   if (strcmp(name, "vkDestroyDevice") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkDestroyDevice);
+  if (mirror_mode() && vyrvk::dev_of(dev)) {
+    if (PFN_vkVoidFunction w = vyrvk::wrapped_fn(name, nullptr)) return w;
+  }
   return f;
 }
 
@@ -575,6 +753,8 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
     vyr_vk_tramp_table[i] = reinterpret_cast<void*>(GetProcAddress(g_real, kTrampNames[i]));
     missing += !vyr_vk_tramp_table[i];
   }
+  for (int i = 0; i < vyrvk::kCommands; ++i)
+    vyrvk::g_fallback[i] = reinterpret_cast<void*>(GetProcAddress(g_real, vyrvk::kCommandNames[i]));
   vlog("Vulkan shim loaded into %ls (pid %lu)%s", exe, GetCurrentProcessId(),
        missing ? ", some loader exports missing" : "");
   return TRUE;

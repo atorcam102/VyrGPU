@@ -24,9 +24,13 @@ WRAPPED = {
     "vkGetInstanceProcAddr", "vkGetDeviceProcAddr", "vkEnumeratePhysicalDevices", "vkEnumeratePhysicalDeviceGroups",
     "vkGetPhysicalDeviceProperties", "vkGetPhysicalDeviceProperties2", "vkGetPhysicalDeviceFeatures",
     "vkGetPhysicalDeviceFeatures2", "vkEnumerateDeviceExtensionProperties", "vkCreateDevice", "vkDestroyDevice",
+    "vkGetPhysicalDeviceMemoryProperties", "vkGetPhysicalDeviceMemoryProperties2",
 }
 
 names = [l.strip() for l in open(os.path.join(HERE, "vk_exports.txt")) if l.strip()]
+# Device commands with a mirroring wrapper (gen_vk_mirror.py runs first).
+MIRRORED = {l.strip() for l in open(os.path.join(HERE, "vk_mirror_wrapped.txt")) if l.strip()}
+WRAPPED = WRAPPED | (MIRRORED & set(names))
 missing = WRAPPED - set(names)
 assert not missing, missing
 tramps = [n for n in names if n not in WRAPPED]
@@ -61,7 +65,7 @@ for t in reg.iter("type"):
     name = t.get("name")
     if not re.search(r"\} %s;" % re.escape(name), core):
         continue  # platform-specific or provisional (not in vulkan_core.h)
-    members = [m for m in t.findall("member") if m.get("api") in (None, "vulkan")]
+    members = [m for m in t.findall("member") if "vulkan" in (m.get("api") or "vulkan").split(",")]
     stype = members[0].get("values")
     body = members[2:]
     if not stype or not body or any(m.find("type").text != "VkBool32" or "[" in "".join(m.itertext()) for m in body):

@@ -44,7 +44,8 @@ set_target_properties(vyrgpu PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_
 # plumbing with: python layer/vk/gen_vk_exports.py
 find_package(Vulkan QUIET)
 if(Vulkan_FOUND)
-  add_library(vyr_vulkan SHARED vk/vyr_vk.cpp vk/vk_trampolines.asm vk/vulkan-1.def)
+  add_library(vyr_vulkan SHARED vk/vyr_vk.cpp vk/vk_mirror.cpp vk/vk_trampolines.asm vk/vulkan-1.def)
+  target_compile_options(vyr_vulkan PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/bigobj>")
   target_include_directories(vyr_vulkan PRIVATE vk)
   target_link_libraries(vyr_vulkan PRIVATE Vulkan::Headers)
   target_compile_definitions(vyr_vulkan PRIVATE _CRT_SECURE_NO_WARNINGS)
