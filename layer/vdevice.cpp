@@ -376,9 +376,13 @@ void VQueue::CopyTileMappings(ID3D12Resource*, const D3D12_TILED_RESOURCE_COORDI
 
 // ===========================================================================
 // VDevice
+void init_device_versions(int n, const std::vector<ComPtr<ID3D12Device>>& dev, ComPtr<IUnknown> (&ver)[15][kMaxGpus],
+                          int& max_ver);
+
 VDevice::VDevice(std::vector<ComPtr<ID3D12Device>> devs) : n_(int(devs.size())), dev_(std::move(devs)) {
-  VLOG("VDevice created over %d physical devices (mode=%s)", n_,
-       config().mode == Mode::AFR ? "afr" : config().mode == Mode::Broadcast ? "broadcast" : "primary");
+  init_device_versions(n_, dev_, ver_, max_ver_);
+  VLOG("VDevice created over %d physical devices (mode=%s, interfaces up to ID3D12Device%d)", n_,
+       config().mode == Mode::AFR ? "afr" : config().mode == Mode::Broadcast ? "broadcast" : "primary", max_ver_);
 }
 
 VDevice::~VDevice() {
@@ -630,6 +634,7 @@ HRESULT VDevice::CreateCommandList(UINT mask, D3D12_COMMAND_LIST_TYPE t, ID3D12C
     hr = dev_[g]->CreateCommandList(mask, t, V_<VAllocator>(a)->a[g].Get(), p ? V_<VPipeline>(p)->p[g].Get() : nullptr,
                                     IID_PPV_ARGS(&o->l[g]));
   }
+  if (SUCCEEDED(hr)) o->init_versions();
   return finish(o, hr, riid, ppv);
 }
 
@@ -642,6 +647,33 @@ HRESULT VDevice::CheckFeatureSupport(D3D12_FEATURE f, void* data, UINT size) {
     HRESULT h = dev_[g]->CheckFeatureSupport(f, data, size);
     if (FAILED(h)) return h;
     hr = h;
+  }
+  // Features the virtual device cannot mirror are reported as unsupported,
+  // so applications use their documented fallback paths.
+  switch (f) {
+    case D3D12_FEATURE_D3D12_OPTIONS:
+      if (size >= sizeof(D3D12_FEATURE_DATA_D3D12_OPTIONS))
+        static_cast<D3D12_FEATURE_DATA_D3D12_OPTIONS*>(data)->TiledResourcesTier = D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED;
+      break;
+    case D3D12_FEATURE_D3D12_OPTIONS5:
+      if (size >= sizeof(D3D12_FEATURE_DATA_D3D12_OPTIONS5))
+        static_cast<D3D12_FEATURE_DATA_D3D12_OPTIONS5*>(data)->RaytracingTier = D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
+      break;
+    case D3D12_FEATURE_D3D12_OPTIONS7:
+      if (size >= sizeof(D3D12_FEATURE_DATA_D3D12_OPTIONS7))
+        static_cast<D3D12_FEATURE_DATA_D3D12_OPTIONS7*>(data)->SamplerFeedbackTier = D3D12_SAMPLER_FEEDBACK_TIER_NOT_SUPPORTED;
+      break;
+    case D3D12_FEATURE_D3D12_OPTIONS21:
+      if (size >= sizeof(D3D12_FEATURE_DATA_D3D12_OPTIONS21))
+        static_cast<D3D12_FEATURE_DATA_D3D12_OPTIONS21*>(data)->WorkGraphsTier = D3D12_WORK_GRAPHS_TIER_NOT_SUPPORTED;
+      break;
+    case D3D12_FEATURE_PROTECTED_RESOURCE_SESSION_SUPPORT:
+      if (size >= sizeof(D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_SUPPORT))
+        static_cast<D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_SUPPORT*>(data)->Support =
+            D3D12_PROTECTED_RESOURCE_SESSION_SUPPORT_FLAG_NONE;
+      break;
+    default:
+      break;
   }
   return hr;
 }
@@ -810,6 +842,7 @@ HRESULT VDevice::Evict(UINT n, ID3D12Pageable* const* objs) {
 
 HRESULT VDevice::CreateFence(UINT64 init, D3D12_FENCE_FLAGS flags, REFIID riid, void** ppv) {
   auto* o = new VFence(this);
+  o->flags_ = flags;
   HRESULT hr = S_OK;
   FOR_G if (SUCCEEDED(hr)) hr = dev_[g]->CreateFence(init, flags, IID_PPV_ARGS(&o->f[g]));
   return finish(o, hr, riid, ppv);

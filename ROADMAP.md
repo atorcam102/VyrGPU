@@ -43,7 +43,9 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ✅ Adaptive AFR (default): GPU-timestamp weighting + present-rate hill climbing; +11.5% with no tuning, light loads keep the 2060 out
 - ⏳ Close the gap between adaptive AFR (+11.5%) and the hand-tuned optimum (+14.1%); ideal for this pair ≈ 1.27×
 - ✅ Proof with Microsoft's official DirectX-Graphics-Samples, unmodified: 5 HelloWorld samples (Agility SDK 1.618, delay-loaded d3d12) rendered alternately by both GPUs, identical frames in every mode
-- ⏳ Interfaces `ID3D12Device1..N`, `ID3D12GraphicsCommandList1..N` (needed by real engines)
+- ✅ Interfaces `ID3D12Device1..14`, `ID3D12GraphicsCommandList1..10`, `Resource1/2`, `Heap1`, `Fence1` (45/69 methods; PSO streams, render passes, enhanced barriers verified identical on both GPUs)
+- ⏳ Remaining `VYR_STUB` features: raytracing/state objects, work graphs, tiled resources, sampler feedback, pipeline libraries, shader cache sessions
+- ⏳ First real engine test (needs the user's choice of a non-anti-cheat application)
 - ⏳ Deferred command stream: record once, replay only on the executing GPU (removes the duplicated CPU recording)
 - ⏳ Inter-frame dependency tracking for AFR (copy resources written in frame N to the other GPU when read later)
 - ⏳ Split-frame / per-pass distribution (non-AFR) using the scheduler's cost model

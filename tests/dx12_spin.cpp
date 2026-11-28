@@ -10,7 +10,13 @@
 // pixel by pixel.
 //
 // Usage: dx12_spin [--frames N] [--capture F] [--load ITER] [--instances N]
-//                  [--latency L] [--out file.bmp] [--hidden]
+//                  [--latency L] [--out file.bmp] [--hidden] [--modern]
+//
+// --modern uses the newer API surface instead of the D3D12 1.0 calls:
+// ID3D12Device2::CreatePipelineState (pipeline state stream),
+// ID3D12Device4::CreateCommandList1, ID3D12Device8::CreateCommittedResource2,
+// ID3D12GraphicsCommandList4 render passes and, when the device reports
+// support, ID3D12GraphicsCommandList7 enhanced barriers.
 #include <windows.h>
 #include <d3d12.h>
 #include <d3dcompiler.h>
@@ -73,7 +79,7 @@ static void rotation(float a, float* m) {
 
 int main(int argc, char** argv) {
   UINT frames = 600, capture = 300, load = 0, instances = 1, latency = 3, W = 1280, H = 720;
-  bool hidden = false;
+  bool hidden = false, modern = false;
   std::string out = "dx12_spin_capture.bmp";
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -85,6 +91,7 @@ int main(int argc, char** argv) {
     else if (a == "--latency") latency = std::stoul(next());
     else if (a == "--out") out = next();
     else if (a == "--hidden") hidden = true;
+    else if (a == "--modern") modern = true;
   }
   const UINT kFrames = latency;  // frames in flight == back buffers
 
@@ -204,10 +211,84 @@ int main(int argc, char** argv) {
   pd.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
   pd.SampleDesc.Count = 1;
   ComPtr<ID3D12PipelineState> pso;
-  CHECK(device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&pso)));
-
   ComPtr<ID3D12GraphicsCommandList> list;
-  CHECK(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocs[0].Get(), pso.Get(), IID_PPV_ARGS(&list)));
+  ComPtr<ID3D12GraphicsCommandList4> list4;
+  ComPtr<ID3D12GraphicsCommandList7> list7;
+  bool enhanced_barriers = false;
+  if (!modern) {
+    CHECK(device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&pso)));
+    CHECK(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocs[0].Get(), pso.Get(), IID_PPV_ARGS(&list)));
+  } else {
+    ComPtr<ID3D12Device2> device2;
+    ComPtr<ID3D12Device4> device4;
+    CHECK(device.As(&device2));
+    CHECK(device.As(&device4));
+    struct alignas(void*) SubRS { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE; ID3D12RootSignature* v; };
+    struct alignas(void*) SubIL { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT; D3D12_INPUT_LAYOUT_DESC v; };
+    struct alignas(void*) SubVS { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VS; D3D12_SHADER_BYTECODE v; };
+    struct alignas(void*) SubPS { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS; D3D12_SHADER_BYTECODE v; };
+    struct alignas(void*) SubRast { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER; D3D12_RASTERIZER_DESC v; };
+    struct alignas(void*) SubBlend { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND; D3D12_BLEND_DESC v; };
+    struct alignas(void*) SubDS { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL; D3D12_DEPTH_STENCIL_DESC v; };
+    struct alignas(void*) SubMask { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK; UINT v; };
+    struct alignas(void*) SubTopo { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY; D3D12_PRIMITIVE_TOPOLOGY_TYPE v; };
+    struct alignas(void*) SubRTF { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS; D3D12_RT_FORMAT_ARRAY v; };
+    struct alignas(void*) SubDSF { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT; DXGI_FORMAT v; };
+    struct alignas(void*) SubSD { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC; DXGI_SAMPLE_DESC v; };
+    struct Stream { SubRS rs; SubIL il; SubVS vs; SubPS ps; SubRast rast; SubBlend blend; SubDS ds; SubMask mask; SubTopo topo; SubRTF rtf; SubDSF dsf; SubSD sd; } st;
+    st.rs.v = root.Get();
+    st.il.v = pd.InputLayout;
+    st.vs.v = pd.VS;
+    st.ps.v = pd.PS;
+    st.rast.v = pd.RasterizerState;
+    st.blend.v = pd.BlendState;
+    st.ds.v = pd.DepthStencilState;
+    st.mask.v = pd.SampleMask;
+    st.topo.v = pd.PrimitiveTopologyType;
+    st.rtf.v = {};
+    st.rtf.v.NumRenderTargets = 1;
+    st.rtf.v.RTFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    st.dsf.v = DXGI_FORMAT_UNKNOWN;
+    st.sd.v = pd.SampleDesc;
+    D3D12_PIPELINE_STATE_STREAM_DESC sdsc{sizeof(st), &st};
+    CHECK(device2->CreatePipelineState(&sdsc, IID_PPV_ARGS(&pso)));
+    CHECK(device4->CreateCommandList1(0, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_FLAG_NONE, IID_PPV_ARGS(&list)));
+    CHECK(list->Reset(allocs[0].Get(), pso.Get()));
+    CHECK(list.As(&list4));
+    D3D12_FEATURE_DATA_D3D12_OPTIONS12 o12{};
+    if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &o12, sizeof(o12))) &&
+        o12.EnhancedBarriersSupported && SUCCEEDED(list.As(&list7)))
+      enhanced_barriers = true;
+    std::printf("Modern API path: PSO stream, CreateCommandList1, CreateCommittedResource2, render passes, %s barriers\n",
+                enhanced_barriers ? "enhanced" : "legacy");
+  }
+  // Back buffer transitions between the three states this app uses.
+  auto transition = [&](ID3D12Resource* r, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
+    if (!enhanced_barriers) {
+      D3D12_RESOURCE_BARRIER b{};
+      b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+      b.Transition = {r, 0, before, after};
+      list->ResourceBarrier(1, &b);
+      return;
+    }
+    auto conv = [](D3D12_RESOURCE_STATES s, D3D12_BARRIER_SYNC& sync, D3D12_BARRIER_ACCESS& acc, D3D12_BARRIER_LAYOUT& lay) {
+      if (s == D3D12_RESOURCE_STATE_RENDER_TARGET) {
+        sync = D3D12_BARRIER_SYNC_RENDER_TARGET; acc = D3D12_BARRIER_ACCESS_RENDER_TARGET; lay = D3D12_BARRIER_LAYOUT_RENDER_TARGET;
+      } else if (s == D3D12_RESOURCE_STATE_COPY_SOURCE) {
+        sync = D3D12_BARRIER_SYNC_COPY; acc = D3D12_BARRIER_ACCESS_COPY_SOURCE; lay = D3D12_BARRIER_LAYOUT_COPY_SOURCE;
+      } else {
+        sync = D3D12_BARRIER_SYNC_NONE; acc = D3D12_BARRIER_ACCESS_NO_ACCESS; lay = D3D12_BARRIER_LAYOUT_PRESENT;
+      }
+    };
+    D3D12_TEXTURE_BARRIER tb{};
+    conv(before, tb.SyncBefore, tb.AccessBefore, tb.LayoutBefore);
+    conv(after, tb.SyncAfter, tb.AccessAfter, tb.LayoutAfter);
+    tb.pResource = r;
+    tb.Subresources.IndexOrFirstMipLevel = 0xffffffff;  // all subresources
+    D3D12_BARRIER_GROUP g{D3D12_BARRIER_TYPE_TEXTURE, 1};
+    g.pTextureBarriers = &tb;
+    list7->Barrier(1, &g);
+  };
 
   auto heap = [](D3D12_HEAP_TYPE t) { D3D12_HEAP_PROPERTIES h{}; h.Type = t; return h; };
   auto bufdesc = [](UINT64 n) {
@@ -226,8 +307,23 @@ int main(int argc, char** argv) {
   auto up = heap(D3D12_HEAP_TYPE_UPLOAD);
   auto vbd = bufdesc(sizeof(quad));
   ComPtr<ID3D12Resource> vb;
-  CHECK(device->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &vbd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                        IID_PPV_ARGS(&vb)));
+  if (!modern) {
+    CHECK(device->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &vbd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                          IID_PPV_ARGS(&vb)));
+  } else {
+    ComPtr<ID3D12Device8> device8;
+    CHECK(device.As(&device8));
+    D3D12_RESOURCE_DESC1 d1{};
+    d1.Dimension = vbd.Dimension;
+    d1.Width = vbd.Width;
+    d1.Height = vbd.Height;
+    d1.DepthOrArraySize = vbd.DepthOrArraySize;
+    d1.MipLevels = vbd.MipLevels;
+    d1.SampleDesc = vbd.SampleDesc;
+    d1.Layout = vbd.Layout;
+    CHECK(device8->CreateCommittedResource2(&up, D3D12_HEAP_FLAG_NONE, &d1, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, nullptr,
+                                            IID_PPV_ARGS(&vb)));
+  }
   void* p = nullptr;
   D3D12_RANGE none{0, 0};
   CHECK(vb->Map(0, &none, &p));
@@ -346,32 +442,38 @@ int main(int argc, char** argv) {
     list->SetGraphicsRootDescriptorTable(1, srv_heap->GetGPUDescriptorHandleForHeapStart());
     list->RSSetViewports(1, &vp);
     list->RSSetScissorRects(1, &sr);
-    D3D12_RESOURCE_BARRIER b{};
-    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    b.Transition = {rts[bi].Get(), 0, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET};
-    list->ResourceBarrier(1, &b);
+    transition(rts[bi].Get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
     D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_heap->GetCPUDescriptorHandleForHeapStart();
     rtv.ptr += SIZE_T(bi) * rtv_inc;
-    list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
     const float clear[4] = {0.05f, 0.05f, 0.08f + 0.0005f * (f % 100), 1.0f};
-    list->ClearRenderTargetView(rtv, clear, 0, nullptr);
+    if (!modern) {
+      list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+      list->ClearRenderTargetView(rtv, clear, 0, nullptr);
+    } else {
+      D3D12_RENDER_PASS_RENDER_TARGET_DESC rp{};
+      rp.cpuDescriptor = rtv;
+      rp.BeginningAccess.Type = D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_CLEAR;
+      rp.BeginningAccess.Clear.ClearValue.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+      memcpy(rp.BeginningAccess.Clear.ClearValue.Color, clear, sizeof(clear));
+      rp.EndingAccess.Type = D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_PRESERVE;
+      list4->BeginRenderPass(1, &rp, nullptr, D3D12_RENDER_PASS_FLAG_NONE);
+    }
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->IASetVertexBuffers(0, 1, &vbv);
     list->DrawInstanced(6, instances, 0, 0);
+    if (modern) list4->EndRenderPass();
     bool cap = f == capture;
     if (cap) {
-      b.Transition = {rts[bi].Get(), 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
-      list->ResourceBarrier(1, &b);
+      transition(rts[bi].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
       D3D12_TEXTURE_COPY_LOCATION cd{readback.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
       cd.PlacedFootprint = cfp;
       D3D12_TEXTURE_COPY_LOCATION cs{rts[bi].Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
       cs.SubresourceIndex = 0;
       list->CopyTextureRegion(&cd, 0, 0, 0, &cs, nullptr);
-      b.Transition = {rts[bi].Get(), 0, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT};
+      transition(rts[bi].Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT);
     } else {
-      b.Transition = {rts[bi].Get(), 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT};
+      transition(rts[bi].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
     }
-    list->ResourceBarrier(1, &b);
     CHECK(list->Close());
     queue->ExecuteCommandLists(1, lists);
     CHECK(swap->Present(0, 0));

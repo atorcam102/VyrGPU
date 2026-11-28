@@ -204,6 +204,43 @@ Auto is 2.3% below the best hand-tuned pattern: the hill climbing still
 oscillates slightly around the optimum. It is the default because it never
 needs per-application tuning and it never makes light workloads slower.
 
+### 4c. Newer D3D12 interfaces (`layer_modern_api.json`)
+
+The virtual device now exposes `ID3D12Device1..14` and
+`ID3D12GraphicsCommandList1..10`, plus `Resource1/2`, `Heap1` and `Fence1`,
+up to the highest version every physical device supports.
+`dx12_spin --modern` renders the same scene through:
+- `ID3D12Device2::CreatePipelineState` (pipeline state stream);
+- `ID3D12Device4::CreateCommandList1`;
+- `ID3D12Device8::CreateCommittedResource2`;
+- `ID3D12GraphicsCommandList4` render passes;
+- `ID3D12GraphicsCommandList7` enhanced barriers. Both GPUs reported
+  support, both natively and through VyrGPU.
+
+| configuration | frames GPU0 / GPU1 | image hash | result |
+|---|---|---|---|
+| native (modern path) | — | 22b42c91625f54d0 | same image as the classic path |
+| VyrGPU primary / AFR "1" / AFR "0,1" / auto / broadcast | 300/0, 1/299, 150/150, 294/6, both | 22b42c91625f54d0 | ✅ all identical, all exit 0 |
+
+API coverage measured by `tools/api_coverage.py`:
+- Direct3D 12 went from 113/277 (40.8%) to **158/277 (57.0%)**;
+- the newer versions alone are 45/69 (65.2%);
+- D3D12 + DXGI combined is 233/425 (54.8%).
+
+Unsupported features (raytracing, work graphs, meta commands, protected
+sessions, tiled resources, sampler feedback) are marked `VYR_STUB`. They
+return `DXGI_ERROR_UNSUPPORTED` and `CheckFeatureSupport` reports them as
+unavailable.
+
+**Build-system finding (fixed).** With a localized (Spanish) MSVC, Ninja did
+not record header dependencies. After a header change, `vlist.cpp` was not
+recompiled, two different `VList` layouts ended up in one DLL, and a call
+jumped to address 0. `build.cmd --fresh` now reconfigures, and header
+dependencies were verified with `ninja -t deps` and `ninja -n` after touching
+a header. Every result in this section comes from a clean rebuild
+(`--clean-first`). The GPU-bound AFR numbers were re-measured on it: native
+115.1 fps, auto 128.3 fps, 4:1 132.7 fps, consistent with section 4a.
+
 ### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)
 
 Source: github.com/microsoft/DirectX-Graphics-Samples at commit `68a2b1e9`, D3D12HelloWorld.

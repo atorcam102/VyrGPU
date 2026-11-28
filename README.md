@@ -28,18 +28,27 @@ that return `E_NOTIMPL` are not counted.
 
 | API surface | implemented / total methods | coverage |
 |---|---|---|
-| Direct3D 12, all interfaces in `d3d12.h` (81 interfaces, incl. `ID3D12Device1..14`, `ID3D12GraphicsCommandList1..10`, raytracing state objects, tools) | 113 / 277 | **40.8 %** |
+| Direct3D 12, all interfaces in `d3d12.h` (81 interfaces, incl. `ID3D12Device1..14`, `ID3D12GraphicsCommandList1..10`, raytracing state objects, tools) | 158 / 277 | **57.0 %** |
 | Direct3D 12 base interfaces (`ID3D12Device`, `ID3D12GraphicsCommandList`, queues, resources, heaps, fences, PSOs, ...) | 113 / 121 | **93.4 %** |
+| Direct3D 12 newer versions (`ID3D12Device1..14`, `ID3D12GraphicsCommandList1..10`, `Resource1/2`, `Heap1`, `Fence1`) | 45 / 69 | **65.2 %** |
 | DXGI, all interfaces in `dxgi.h` … `dxgi1_6.h` | 75 / 148 | **50.7 %** |
 | DXGI factory + adapter + swap chain families (what the virtual adapter needs) | 75 / 75 | **100.0 %** |
-| **Direct3D 12 + DXGI combined** | **188 / 425** | **44.2 %** |
+| **Direct3D 12 + DXGI combined** | **233 / 425** | **54.8 %** |
 
-The 8 missing base methods are tiled/reserved resources (`CreateReservedResource`,
-`UpdateTileMappings`, `CopyTileMappings`), shared handles
-(`CreateSharedHandle`, `OpenSharedHandle`, `OpenSharedHandleByName`) and
-`WriteToSubresource` / `ReadFromSubresource`. Real game engines need the
-missing newer interfaces (`ID3D12Device1+`, `ID3D12GraphicsCommandList1+`),
-which is why they do not run yet.
+Implemented on both GPUs:
+- pipeline state streams (including mesh shaders);
+- `CreateCommandList1`, `CreateCommittedResource1/2/3`, `CreatePlacedResource1/2`;
+- render passes, enhanced barriers, variable-rate shading, depth bounds,
+  view instancing;
+- `WriteBufferImmediate`, atomic copies, the newer queues and samplers.
+
+Not implemented yet. These methods are marked `VYR_STUB` in the source. They
+return `DXGI_ERROR_UNSUPPORTED` and `CheckFeatureSupport` reports them as
+unavailable, so applications take their fallback paths:
+- raytracing and state objects, work graphs, meta commands;
+- protected sessions, tiled/reserved resources, sampler feedback;
+- pipeline libraries, shader cache sessions, shared handles,
+  `Write/ReadFromSubresource`.
 
 **Feasibility criteria of the project brief, checked against evidence files.**
 

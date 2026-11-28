@@ -13,13 +13,17 @@ enable_language(ASM_MASM)
 add_library(vyrgpu SHARED
   layer_main.cpp
   vdevice.cpp
+  vdevice_ext.cpp
   vlist.cpp
+  vlist_ext.cpp
   vdxgi.cpp
   trampolines.asm
   vyrgpu.def
 )
 target_link_libraries(vyrgpu PRIVATE d3d12 dxgi)
 target_compile_definitions(vyrgpu PRIVATE _CRT_SECURE_NO_WARNINGS)
+# Map file: resolves VYR_CRASHLOG module+RVA addresses to functions.
+target_link_options(vyrgpu PRIVATE /MAP)
 set_target_properties(vyrgpu PROPERTIES OUTPUT_NAME vyrgpu)
 
 foreach(fwd dxgi d3d12)

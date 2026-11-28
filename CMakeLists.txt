@@ -43,3 +43,4 @@ add_subdirectory(layer)
 # ---------------------------------------------------------------------------
 add_executable(dx12_spin tests/dx12_spin.cpp)
 target_link_libraries(dx12_spin PRIVATE d3d12 dxgi d3dcompiler)
+target_compile_definitions(dx12_spin PRIVATE _CRT_SECURE_NO_WARNINGS)

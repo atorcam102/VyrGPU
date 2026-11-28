@@ -73,6 +73,9 @@ SDK 10.0.26100 or newer, CMake ≥ 3.24, Ninja. Python 3.10+ for the runners.
 python tests\run_layer_bench.py --load 0 --frames 240 --patterns "1;0,1"
 ```
 
+* After changing a header on a fresh checkout or a localized compiler, run
+  `.\build.cmd --fresh` once. Header dependency tracking depends on the
+  compiler's message language, and a stale build mixes class layouts.
 * Without a GPU (most agents, CI) you can only **build**. Say clearly in the
   PR which parts you could not run.
 * Multi-GPU features need two discrete GPUs. If you only have one, test the
@@ -96,6 +99,12 @@ python tests\run_layer_bench.py --load 0 --frames 240 --patterns "1;0,1"
   - never hand a physical object to the application;
   - every new interface method must be implemented for all GPUs, or return
     `E_NOTIMPL` and log a `VLOG` line saying it is unsupported.
+* A method that is not really implemented must be marked with
+  `/* VYR_STUB */` at the start of its body. It returns
+  `DXGI_ERROR_UNSUPPORTED` (or `E_NOTIMPL`), and the matching feature is
+  reported as unsupported in `VDevice::CheckFeatureSupport`.
+  `tools/api_coverage.py` counts every marked method as not implemented,
+  so never remove a marker without implementing the method for every GPU.
 * No new third-party dependencies without discussion in an issue first.
 * Comments explain *why*, not what.
 

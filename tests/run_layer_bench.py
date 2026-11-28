@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -46,6 +47,21 @@ def run(exe, args, env_extra, cwd):
     }
 
 
+def wait_idle(threshold=15, idle_s=5, max_wait_s=120):
+    """Benchmark hygiene: wait until no GPU is busy with another process."""
+    t0, since = time.time(), None
+    while time.time() - t0 < max_wait_s:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True).stdout
+        busy = any(int(x) > threshold for x in out.split() if x.strip().isdigit())
+        since = None if busy else (since or time.time())
+        if since and time.time() - since >= idle_s:
+            return True
+        time.sleep(1)
+    print("WARNING: GPUs did not become idle; results may be contaminated")
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", default=os.path.join(ROOT, "build", "bin", "dx12_spin.exe"))
@@ -57,6 +73,7 @@ def main():
     ap.add_argument("--capture", type=int, default=201)
     ap.add_argument("--patterns", default="1;0,1;0,0,1;0,0,0,1;0,0,0,0,0,1")
     ap.add_argument("--out", default=os.path.join(ROOT, "bench", "results", "layer_afr.json"))
+    ap.add_argument("--app-args", default="", help="extra arguments for the application, e.g. --modern")
     a = ap.parse_args()
 
     native_dir = os.path.join(a.work, "native")
@@ -70,11 +87,12 @@ def main():
         shutil.copy2(os.path.join(a.layer, dll), layer_dir)
 
     args = ["--frames", str(a.frames), "--capture", str(a.capture), "--load", str(a.load),
-            "--instances", str(a.instances), "--hidden"]
-    results = {"config": {"exe": exe_name, "load": a.load, "instances": a.instances, "frames": a.frames,
+            "--instances", str(a.instances), "--hidden"] + a.app_args.split()
+    results = {"config": {"exe": exe_name, "app_args": a.app_args, "load": a.load, "instances": a.instances, "frames": a.frames,
                           "capture_frame": a.capture}, "runs": []}
 
     def record(name, cwd, env):
+        wait_idle()
         for f in ("vyrgpu_stats.json", "vyrgpu.log"):
             try:
                 os.remove(os.path.join(cwd, f))
@@ -103,10 +121,14 @@ def main():
     record("vyr_broadcast", layer_dir, {"VYR_MODE": "broadcast"})
 
     ref = native["image_hash"]
-    results["all_images_match_native"] = all(r["image_hash"] == ref for r in results["runs"] if r["exit_code"] == 0)
+    # A crashed or failed run is a failure, never skipped.
+    results["all_runs_succeeded"] = all(r["exit_code"] == 0 for r in results["runs"])
+    results["all_images_match_native"] = results["all_runs_succeeded"] and all(
+        r["image_hash"] == ref for r in results["runs"])
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     with open(a.out, "w") as f:
         json.dump(results, f, indent=2)
+    print("all runs succeeded:", results["all_runs_succeeded"])
     print("images identical to native in every configuration:", results["all_images_match_native"])
     print("saved", a.out)
 

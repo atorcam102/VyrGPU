@@ -3,15 +3,20 @@
   "method": "Measures how much of the Direct3D 12 / DXGI API surface the VyrGPU layer",
   "d3d12": {
     "interfaces": 81,
-    "interfaces_wrapped": 16,
+    "interfaces_wrapped": 44,
     "methods": 277,
-    "implemented": 113,
-    "percent": 40.8
+    "implemented": 158,
+    "percent": 57.0
   },
   "d3d12_base_interfaces_v0": {
     "methods": 121,
     "implemented": 113,
     "percent": 93.4
+  },
+  "d3d12_newer_versions": {
+    "methods": 69,
+    "implemented": 45,
+    "percent": 65.2
   },
   "dxgi": {
     "interfaces": 43,
@@ -27,16 +32,40 @@
   },
   "combined": {
     "methods": 425,
-    "implemented": 188,
-    "percent": 44.2
+    "implemented": 233,
+    "percent": 54.8
   },
   "stubbed_methods": [
+    "AddToStateObject",
+    "BuildRaytracingAccelerationStructure",
+    "CheckDriverMatchingIdentifier",
+    "CopyRaytracingAccelerationStructure",
     "CopyTileMappings",
+    "CreateLifetimeTracker",
+    "CreateMetaCommand",
+    "CreatePipelineLibrary",
+    "CreateProtectedResourceSession",
+    "CreateProtectedResourceSession1",
     "CreateReservedResource",
+    "CreateReservedResource1",
+    "CreateReservedResource2",
+    "CreateSamplerFeedbackUnorderedAccessView",
+    "CreateShaderCacheSession",
     "CreateSharedHandle",
+    "CreateStateObject",
+    "DispatchGraph",
+    "DispatchRays",
+    "EmitRaytracingAccelerationStructurePostbuildInfo",
+    "EnumerateMetaCommandParameters",
+    "EnumerateMetaCommands",
+    "ExecuteMetaCommand",
+    "GetRaytracingAccelerationStructurePrebuildInfo",
+    "InitializeMetaCommand",
     "OpenSharedHandle",
     "OpenSharedHandleByName",
     "ReadFromSubresource",
+    "SetPipelineState1",
+    "SetProgram",
     "UpdateTileMappings",
     "WriteToSubresource"
   ],
@@ -139,93 +168,70 @@
     {
       "interface": "ID3D12Device1",
       "methods": 3,
-      "implemented": 0,
+      "implemented": 2,
       "missing": [
-        "CreatePipelineLibrary",
-        "SetEventOnMultipleFenceCompletion",
-        "SetResidencyPriority"
+        "CreatePipelineLibrary"
       ]
     },
     {
       "interface": "ID3D12Device10",
       "methods": 3,
-      "implemented": 0,
+      "implemented": 2,
       "missing": [
-        "CreateCommittedResource3",
-        "CreatePlacedResource2",
         "CreateReservedResource2"
       ]
     },
     {
       "interface": "ID3D12Device11",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "CreateSampler2"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12Device12",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "GetResourceAllocationInfo3"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12Device13",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "OpenExistingHeapFromAddress1"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12Device14",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "CreateRootSignatureFromSubobjectInLibrary"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12Device2",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "CreatePipelineState"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12Device3",
       "methods": 3,
-      "implemented": 0,
-      "missing": [
-        "OpenExistingHeapFromAddress",
-        "OpenExistingHeapFromFileMapping",
-        "EnqueueMakeResident"
-      ]
+      "implemented": 3,
+      "missing": []
     },
     {
       "interface": "ID3D12Device4",
       "methods": 6,
-      "implemented": 0,
+      "implemented": 4,
       "missing": [
-        "CreateCommandList1",
         "CreateProtectedResourceSession",
-        "CreateCommittedResource1",
-        "CreateHeap1",
-        "CreateReservedResource1",
-        "GetResourceAllocationInfo1"
+        "CreateReservedResource1"
       ]
     },
     {
       "interface": "ID3D12Device5",
       "methods": 8,
-      "implemented": 0,
+      "implemented": 1,
       "missing": [
         "CreateLifetimeTracker",
-        "RemoveDevice",
         "EnumerateMetaCommands",
         "EnumerateMetaCommandParameters",
         "CreateMetaCommand",
@@ -237,10 +243,8 @@
     {
       "interface": "ID3D12Device6",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "SetBackgroundProcessingMode"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12Device7",
@@ -254,23 +258,17 @@
     {
       "interface": "ID3D12Device8",
       "methods": 5,
-      "implemented": 0,
+      "implemented": 4,
       "missing": [
-        "GetResourceAllocationInfo2",
-        "CreateCommittedResource2",
-        "CreatePlacedResource1",
-        "CreateSamplerFeedbackUnorderedAccessView",
-        "GetCopyableFootprints1"
+        "CreateSamplerFeedbackUnorderedAccessView"
       ]
     },
     {
       "interface": "ID3D12Device9",
       "methods": 3,
-      "implemented": 0,
+      "implemented": 2,
       "missing": [
-        "CreateShaderCacheSession",
-        "ShaderCacheControl",
-        "CreateCommandQueue1"
+        "CreateShaderCacheSession"
       ]
     },
     {
@@ -399,10 +397,8 @@
     {
       "interface": "ID3D12Fence1",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "GetCreationFlags"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12GBVDiagnostics",
@@ -426,15 +422,8 @@
     {
       "interface": "ID3D12GraphicsCommandList1",
       "methods": 6,
-      "implemented": 0,
-      "missing": [
-        "AtomicCopyBufferUINT",
-        "AtomicCopyBufferUINT64",
-        "OMSetDepthBounds",
-        "SetSamplePositions",
-        "ResolveSubresourceRegion",
-        "SetViewInstanceMask"
-      ]
+      "implemented": 6,
+      "missing": []
     },
     {
       "interface": "ID3D12GraphicsCommandList10",
@@ -448,26 +437,20 @@
     {
       "interface": "ID3D12GraphicsCommandList2",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "WriteBufferImmediate"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12GraphicsCommandList3",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "SetProtectedResourceSession"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12GraphicsCommandList4",
       "methods": 9,
-      "implemented": 0,
+      "implemented": 2,
       "missing": [
-        "BeginRenderPass",
-        "EndRenderPass",
         "InitializeMetaCommand",
         "ExecuteMetaCommand",
         "BuildRaytracingAccelerationStructure",
@@ -480,44 +463,32 @@
     {
       "interface": "ID3D12GraphicsCommandList5",
       "methods": 2,
-      "implemented": 0,
-      "missing": [
-        "RSSetShadingRate",
-        "RSSetShadingRateImage"
-      ]
+      "implemented": 2,
+      "missing": []
     },
     {
       "interface": "ID3D12GraphicsCommandList6",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "DispatchMesh"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12GraphicsCommandList7",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "Barrier"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12GraphicsCommandList8",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "OMSetFrontAndBackStencilRef"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12GraphicsCommandList9",
       "methods": 2,
-      "implemented": 0,
-      "missing": [
-        "RSSetDepthBias",
-        "IASetIndexBufferStripCutValue"
-      ]
+      "implemented": 2,
+      "missing": []
     },
     {
       "interface": "ID3D12Heap",
@@ -528,10 +499,8 @@
     {
       "interface": "ID3D12Heap1",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "GetProtectedResourceSession"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12LifetimeOwner",
@@ -646,18 +615,14 @@
     {
       "interface": "ID3D12Resource1",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "GetProtectedResourceSession"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12Resource2",
       "methods": 1,
-      "implemented": 0,
-      "missing": [
-        "GetDesc1"
-      ]
+      "implemented": 1,
+      "missing": []
     },
     {
       "interface": "ID3D12RootSignature",

@@ -61,12 +61,35 @@ def closure(ifaces, names):
 
 
 def stubbed_methods(layer_src):
+    """Methods whose body is a stub: marked `// VYR_STUB`, returning
+    E_NOTIMPL, or logging "not supported by the VyrGPU prototype".
+    Bodies are delimited by brace matching (one-line functions included)."""
     stubs = set()
-    for m in re.finditer(r'(\w+)::(\w+)\s*\([^)]*\)\s*\{(.*?)\n\}', layer_src, re.S):
-        body = m.group(3)
-        if "E_NOTIMPL" in body or "not supported by the VyrGPU prototype" in body:
-            stubs.add((m.group(1), m.group(2)))
-    return {meth for _, meth in stubs}
+    for m in re.finditer(r'\b(\w+)::(\w+)\s*\(', layer_src):
+        # find the opening brace of the body (skip declarations / calls)
+        j = m.end()
+        depth = 1
+        while j < len(layer_src) and depth:
+            depth += {'(': 1, ')': -1}.get(layer_src[j], 0)
+            j += 1
+        k = j
+        while k < len(layer_src) and layer_src[k] in ' \t\r\nconstoverride':
+            k += 1
+        if k >= len(layer_src) or layer_src[k] != '{':
+            continue
+        depth, b = 0, k
+        while b < len(layer_src):
+            if layer_src[b] == '{':
+                depth += 1
+            elif layer_src[b] == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            b += 1
+        body = layer_src[k:b + 1]
+        if any(x in body for x in ("VYR_STUB", "E_NOTIMPL", "not supported by the VyrGPU prototype")):
+            stubs.add(m.group(2))
+    return stubs
 
 
 def score(ifaces, implemented_ifaces, stubs, family_filter=None):
@@ -149,6 +172,8 @@ def main():
     tfa, ifa, _ = score(dxgi, impl_dxgi, stubs, fam)
     core = lambda n: re.match(r"ID3D12(Object|DeviceChild|Pageable|Device|CommandQueue|CommandList|GraphicsCommandList|Resource|Heap|Fence|DescriptorHeap|CommandAllocator|PipelineState|RootSignature|QueryHeap|CommandSignature)$", n) is not None
     tc, ic, _ = score(d3d12, impl_d3d12, stubs, core)
+    newer = lambda n: re.match(r"ID3D12(Device\d+|GraphicsCommandList\d+|Resource[12]|Heap1|Fence1)$", n) is not None
+    tn, inn, _ = score(d3d12, impl_d3d12, stubs, newer)
 
     crit, max_res, _ = criteria()
     met = sum(c["met"] for c in crit)
@@ -159,6 +184,7 @@ def main():
         "d3d12": {"interfaces": len(d3d12), "interfaces_wrapped": len(impl_d3d12), "methods": t12, "implemented": i12,
                   "percent": round(100.0 * i12 / t12, 1)},
         "d3d12_base_interfaces_v0": {"methods": tc, "implemented": ic, "percent": round(100.0 * ic / tc, 1)},
+        "d3d12_newer_versions": {"methods": tn, "implemented": inn, "percent": round(100.0 * inn / tn, 1)},
         "dxgi": {"interfaces": len(dxgi), "interfaces_wrapped": len(impl_dxgi), "methods": tdx, "implemented": idx,
                  "percent": round(100.0 * idx / tdx, 1)},
         "dxgi_factory_adapter_swapchain": {"methods": tfa, "implemented": ifa, "percent": round(100.0 * ifa / tfa, 1)},
@@ -172,7 +198,7 @@ def main():
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     json.dump(res, open(a.out, "w"), indent=2)
     print("SDK %s" % res["sdk"])
-    for k in ("d3d12", "d3d12_base_interfaces_v0", "dxgi", "dxgi_factory_adapter_swapchain", "combined"):
+    for k in ("d3d12", "d3d12_base_interfaces_v0", "d3d12_newer_versions", "dxgi", "dxgi_factory_adapter_swapchain", "combined"):
         v = res[k]
         print("%-32s %5d / %5d methods  = %5.1f %%" % (k, v["implemented"], v["methods"], v["percent"]))
     print("feasibility criteria met: %d / %d = %.1f %%" % (met, len(crit), res["feasibility_criteria"]["percent"]))

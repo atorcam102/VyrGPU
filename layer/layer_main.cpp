@@ -317,6 +317,41 @@ HRESULT WINAPI VyrD3D12CreateDevice(IUnknown* adapter, D3D_FEATURE_LEVEL fl, REF
 
 }  // extern "C"
 
+// Diagnostics (VYR_CRASHLOG=1): logs the faulting address and the return
+// addresses found on the stack as module+RVA (resolve with the .map files).
+static LONG CALLBACK crash_logger(EXCEPTION_POINTERS* e) {
+  DWORD code = e->ExceptionRecord->ExceptionCode;
+  if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW)
+    return EXCEPTION_CONTINUE_SEARCH;
+  auto where = [](ULONG_PTR a, char* out, size_t n) {
+    HMODULE m = nullptr;
+    char path[MAX_PATH] = "?";
+    if (a && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                reinterpret_cast<LPCSTR>(a), &m)) {
+      GetModuleFileNameA(m, path, MAX_PATH);
+      const char* b = strrchr(path, '\\');
+      snprintf(out, n, "%s+0x%llx", b ? b + 1 : path, (unsigned long long)(a - reinterpret_cast<ULONG_PTR>(m)));
+      return true;
+    }
+    snprintf(out, n, "0x%llx", (unsigned long long)a);
+    return false;
+  };
+  char buf[512];
+  where(ULONG_PTR(e->ContextRecord->Rip), buf, sizeof(buf));
+  VLOG("CRASH code 0x%08lx at %s", code, buf);
+  auto* sp = reinterpret_cast<ULONG_PTR*>(e->ContextRecord->Rsp);
+  int found = 0;
+  for (int i = 0; i < 256 && found < 12; ++i) {
+    ULONG_PTR v = 0;
+    if (!ReadProcessMemory(GetCurrentProcess(), sp + i, &v, sizeof(v), nullptr)) break;
+    if (where(v, buf, sizeof(buf))) {
+      VLOG("  stack[%d] %s", i, buf);
+      ++found;
+    }
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
   if (reason == DLL_PROCESS_ATTACH) {
     g_self = h;
@@ -326,6 +361,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
     g_exe_dir = exe;
     g_exe_dir = g_exe_dir.substr(0, g_exe_dir.find_last_of(L"\\/") + 1);
     init_backend();
+    {
+      char v[8] = {};
+      if (GetEnvironmentVariableA("VYR_CRASHLOG", v, sizeof(v)) && v[0] == '1') AddVectoredExceptionHandler(1, crash_logger);
+    }
     VLOG("layer loaded into %ls (pid %lu)", exe, GetCurrentProcessId());
   } else if (reason == DLL_PROCESS_DETACH) {
     if (!reserved) write_stats_file();
