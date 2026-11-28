@@ -33,6 +33,12 @@ foreach(tool vyr_probe vyr_vram vyr_compute vyr_model vyr_diag)
   target_link_libraries(${tool} PRIVATE vyr_core)
 endforeach()
 
+# Per-application installer for the layer: GPU detection, store library scan,
+# enable/disable with a file manifest.
+add_executable(vyr_manager tools/vyr_manager.cpp)
+target_link_libraries(vyr_manager PRIVATE d3d12 dxgi advapi32)
+target_compile_definitions(vyr_manager PRIVATE _CRT_SECURE_NO_WARNINGS)
+
 # ---------------------------------------------------------------------------
 # Transparent virtual adapter layer (user-mode proxy for dxgi.dll / d3d12.dll)
 # ---------------------------------------------------------------------------
