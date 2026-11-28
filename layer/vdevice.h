@@ -550,6 +550,12 @@ HRESULT VChild<I>::GetDevice(REFIID riid, void** ppv) {
   return dev_->QueryInterface(riid, ppv);
 }
 
-HRESULT create_vdevice(IUnknown* vadapter, D3D_FEATURE_LEVEL fl, REFIID riid, void** ppv);
+// factory: when the application uses ID3D12DeviceFactory, the physical
+// devices are created through it (same Agility SDK runtime as the app).
+HRESULT create_vdevice(IUnknown* vadapter, D3D_FEATURE_LEVEL fl, REFIID riid, void** ppv,
+                       ID3D12DeviceFactory* factory = nullptr);
+// Replaces the D3D12GetInterface result *pp by a VyrGPU wrapper for
+// CLSID_D3D12SDKConfiguration and CLSID_D3D12DeviceFactory.
+HRESULT wrap_d3d12_interface(REFCLSID clsid, REFIID riid, void** pp);
 
 }  // namespace vyrl

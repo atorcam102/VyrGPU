@@ -17,6 +17,7 @@ add_library(vyrgpu SHARED
   vlist.cpp
   vlist_ext.cpp
   vdxgi.cpp
+  vd3d12config.cpp
   trampolines.asm
   vyrgpu.def
 )

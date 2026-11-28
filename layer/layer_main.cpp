@@ -1,4 +1,4 @@
-﻿// VyrGPU layer - process entry, configuration, logging, real DLL loading and
+// VyrGPU layer - process entry, configuration, logging, real DLL loading and
 // exported entry points (reached through the app-local dxgi.dll / d3d12.dll
 // forwarders).
 #include "vdevice.h"
@@ -244,7 +244,7 @@ static const char* kDxgiTramp[] = {"ApplyCompatResolutionQuirking", "CompatStrin
                                    "DXGIGetDebugInterface1", "DXGIReportAdapterConfiguration"};
 static const char* kD3d12Tramp[] = {"D3D12CoreCreateLayeredDevice", "D3D12CoreGetLayeredDeviceSize", "D3D12CoreRegisterLayers",
                                     "D3D12CreateRootSignatureDeserializer", "D3D12CreateVersionedRootSignatureDeserializer",
-                                    "D3D12EnableExperimentalFeatures", "D3D12GetDebugInterface", "D3D12GetInterface",
+                                    "D3D12EnableExperimentalFeatures", "D3D12GetDebugInterface",
                                     "D3D12PIXEventsReplaceBlock", "D3D12PIXGetThreadInfo", "D3D12PIXNotifyWakeFromFenceSignal",
                                     "D3D12PIXReportCounter", "D3D12SerializeRootSignature",
                                     "D3D12SerializeVersionedRootSignature", "GetBehaviorValue", "SetAppCompatStringPointer"};
@@ -274,6 +274,7 @@ static void init_backend() {
   b.CreateDXGIFactory1 = reinterpret_cast<decltype(b.CreateDXGIFactory1)>(real_proc(b.dxgi, "CreateDXGIFactory1"));
   b.CreateDXGIFactory = reinterpret_cast<decltype(b.CreateDXGIFactory)>(real_proc(b.dxgi, "CreateDXGIFactory"));
   b.D3D12CreateDevice = reinterpret_cast<decltype(b.D3D12CreateDevice)>(real_proc(b.d3d12, "D3D12CreateDevice"));
+  b.D3D12GetInterface = reinterpret_cast<decltype(b.D3D12GetInterface)>(real_proc(b.d3d12, "D3D12GetInterface"));
   size_t k = 0;
   for (auto* n : kDxgiTramp) vyr_tramp_table[k++] = reinterpret_cast<void*>(real_proc(b.dxgi, n));
   for (auto* n : kD3d12Tramp) vyr_tramp_table[k++] = reinterpret_cast<void*>(real_proc(b.d3d12, n));
@@ -349,6 +350,7 @@ HRESULT WINAPI VyrCreateDXGIFactory2(UINT flags, REFIID riid, void** pp) {
 
 HRESULT WINAPI VyrCreateDXGIFactory1(REFIID riid, void** pp) {
   void* ret = _ReturnAddress();
+  log_caller("CreateDXGIFactory1", ret);
   if (caller_is_system(ret)) return backend().CreateDXGIFactory1(riid, pp);
   ComPtr<IUnknown> real;
   HRESULT hr = backend().CreateDXGIFactory1(IID_PPV_ARGS(&real));
@@ -358,6 +360,7 @@ HRESULT WINAPI VyrCreateDXGIFactory1(REFIID riid, void** pp) {
 
 HRESULT WINAPI VyrCreateDXGIFactory(REFIID riid, void** pp) {
   void* ret = _ReturnAddress();
+  log_caller("CreateDXGIFactory", ret);
   if (caller_is_system(ret)) return backend().CreateDXGIFactory(riid, pp);
   ComPtr<IUnknown> real;
   HRESULT hr = backend().CreateDXGIFactory1(IID_PPV_ARGS(&real));
@@ -374,7 +377,16 @@ HRESULT WINAPI VyrD3D12CreateDevice(IUnknown* adapter, D3D_FEATURE_LEVEL fl, REF
     VLOG("D3D12CreateDevice on VyrGPU Virtual Graphics Adapter (%s)", pp ? "create" : "probe");
     return create_vdevice(adapter, fl, riid, pp);
   }
-  return backend().D3D12CreateDevice(adapter, fl, riid, pp);
+  return backend().D3D12CreateDevice(native_adapter_of(adapter), fl, riid, pp);
+}
+
+HRESULT WINAPI VyrD3D12GetInterface(REFCLSID clsid, REFIID riid, void** pp) {
+  if (!backend().D3D12GetInterface) return E_NOINTERFACE;
+  void* ret = _ReturnAddress();
+  log_caller(("D3D12GetInterface " + guid_str(clsid)).c_str(), ret);
+  HRESULT hr = backend().D3D12GetInterface(clsid, riid, pp);
+  if (FAILED(hr) || caller_is_system(ret)) return hr;
+  return wrap_d3d12_interface(clsid, riid, pp);
 }
 
 // D3D11On12 builds a D3D11 device on top of a D3D12 device using runtime

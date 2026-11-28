@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #pragma comment(linker, "/export:D3D12CreateDevice=vyrgpu.VyrD3D12CreateDevice,@101")
+#pragma comment(linker, "/export:D3D12GetInterface=vyrgpu.VyrD3D12GetInterface,@110")
 #pragma comment(linker, "/export:D3D12CoreCreateLayeredDevice=vyrgpu.Vyr_d3d12_D3D12CoreCreateLayeredDevice,@103")
 #pragma comment(linker, "/export:D3D12CoreGetLayeredDeviceSize=vyrgpu.Vyr_d3d12_D3D12CoreGetLayeredDeviceSize,@104")
 #pragma comment(linker, "/export:D3D12CoreRegisterLayers=vyrgpu.Vyr_d3d12_D3D12CoreRegisterLayers,@105")
@@ -10,7 +11,6 @@
 #pragma comment(linker, "/export:D3D12CreateVersionedRootSignatureDeserializer=vyrgpu.Vyr_d3d12_D3D12CreateVersionedRootSignatureDeserializer,@107")
 #pragma comment(linker, "/export:D3D12EnableExperimentalFeatures=vyrgpu.Vyr_d3d12_D3D12EnableExperimentalFeatures,@109")
 #pragma comment(linker, "/export:D3D12GetDebugInterface=vyrgpu.Vyr_d3d12_D3D12GetDebugInterface,@102")
-#pragma comment(linker, "/export:D3D12GetInterface=vyrgpu.Vyr_d3d12_D3D12GetInterface,@110")
 #pragma comment(linker, "/export:D3D12PIXEventsReplaceBlock=vyrgpu.Vyr_d3d12_D3D12PIXEventsReplaceBlock,@111")
 #pragma comment(linker, "/export:D3D12PIXGetThreadInfo=vyrgpu.Vyr_d3d12_D3D12PIXGetThreadInfo,@112")
 #pragma comment(linker, "/export:D3D12PIXNotifyWakeFromFenceSignal=vyrgpu.Vyr_d3d12_D3D12PIXNotifyWakeFromFenceSignal,@113")

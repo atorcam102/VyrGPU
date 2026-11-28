@@ -68,6 +68,7 @@ struct Backend {
   HRESULT(WINAPI* CreateDXGIFactory1)(REFIID, void**) = nullptr;
   HRESULT(WINAPI* CreateDXGIFactory)(REFIID, void**) = nullptr;
   HRESULT(WINAPI* D3D12CreateDevice)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**) = nullptr;
+  HRESULT(WINAPI* D3D12GetInterface)(REFCLSID, REFIID, void**) = nullptr;
 };
 Backend& backend();
 FARPROC real_proc(HMODULE m, const char* name);
@@ -109,6 +110,8 @@ Stats& stats();
 // vyrgpu.log and appends it to vyrgpu_fps.csv next to the executable.
 void note_present();
 void write_stats_file();
+// Native mode wraps physical adapters; runtimes must receive the real one.
+IUnknown* native_adapter_of(IUnknown* adapter);
 
 // Simple private-data store for ID3D12Object / IDXGIObject.
 class PrivateData {

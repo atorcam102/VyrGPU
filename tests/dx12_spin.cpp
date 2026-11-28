@@ -17,6 +17,9 @@
 // ID3D12Device4::CreateCommandList1, ID3D12Device8::CreateCommittedResource2,
 // ID3D12GraphicsCommandList4 render passes and, when the device reports
 // support, ID3D12GraphicsCommandList7 enhanced barriers.
+//
+// --device-factory creates the device the way Agility SDK engines can:
+// D3D12GetInterface(CLSID_D3D12DeviceFactory) -> ID3D12DeviceFactory::CreateDevice.
 #include <windows.h>
 #include <d3d12.h>
 #include <d3dcompiler.h>
@@ -79,7 +82,7 @@ static void rotation(float a, float* m) {
 
 int main(int argc, char** argv) {
   UINT frames = 600, capture = 300, load = 0, instances = 1, latency = 3, W = 1280, H = 720;
-  bool hidden = false, modern = false;
+  bool hidden = false, modern = false, device_factory = false;
   std::string out = "dx12_spin_capture.bmp";
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -92,6 +95,7 @@ int main(int argc, char** argv) {
     else if (a == "--out") out = next();
     else if (a == "--hidden") hidden = true;
     else if (a == "--modern") modern = true;
+    else if (a == "--device-factory") device_factory = true;
   }
   const UINT kFrames = latency;  // frames in flight == back buffers
 
@@ -132,7 +136,16 @@ int main(int argc, char** argv) {
     }
   }
   ComPtr<ID3D12Device> device;
-  CHECK(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
+  if (device_factory) {
+    // CLSID_D3D12DeviceFactory from d3d12.h (DEFINE_GUID, not exported by d3d12.lib).
+    const GUID clsid = {0x114863bf, 0xc386, 0x4aee, {0xb3, 0x9d, 0x8f, 0x0b, 0xbb, 0x06, 0x29, 0x55}};
+    ComPtr<ID3D12DeviceFactory> df;
+    CHECK(D3D12GetInterface(clsid, IID_PPV_ARGS(&df)));
+    CHECK(df->CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
+    std::printf("Device created through ID3D12DeviceFactory\n");
+  } else {
+    CHECK(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
+  }
 
   D3D12_COMMAND_QUEUE_DESC qd{};
   ComPtr<ID3D12CommandQueue> queue;

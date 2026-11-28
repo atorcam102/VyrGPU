@@ -953,7 +953,8 @@ void VDevice::report_removal(const char* where) {
 }
 
 // ===========================================================================
-HRESULT create_vdevice(IUnknown* /*vadapter*/, D3D_FEATURE_LEVEL fl, REFIID riid, void** ppv) {
+HRESULT create_vdevice(IUnknown* /*vadapter*/, D3D_FEATURE_LEVEL fl, REFIID riid, void** ppv,
+                       ID3D12DeviceFactory* factory) {
   auto& ps = physical();
   if (ps.adapters.empty()) return DXGI_ERROR_UNSUPPORTED;
   static bool dred_once = [] {
@@ -974,7 +975,8 @@ HRESULT create_vdevice(IUnknown* /*vadapter*/, D3D_FEATURE_LEVEL fl, REFIID riid
   std::vector<ComPtr<ID3D12Device>> devs;
   for (auto& a : ps.adapters) {
     ComPtr<ID3D12Device> d;
-    HRESULT hr = backend().D3D12CreateDevice(a.Get(), fl, IID_PPV_ARGS(&d));
+    HRESULT hr = factory ? factory->CreateDevice(a.Get(), fl, IID_PPV_ARGS(&d))
+                         : backend().D3D12CreateDevice(a.Get(), fl, IID_PPV_ARGS(&d));
     if (FAILED(hr)) {
       VLOG("physical D3D12CreateDevice failed on %ls: 0x%08lx", ps.descs[devs.size()].Description, (unsigned long)hr);
       return hr;

@@ -22,11 +22,13 @@ DXGI_WRAPPED = [("CreateDXGIFactory", 10, "VyrCreateDXGIFactory"), ("CreateDXGIF
                 ("CreateDXGIFactory2", 12, "VyrCreateDXGIFactory2")]
 D3D12 = [("D3D12CoreCreateLayeredDevice", 103), ("D3D12CoreGetLayeredDeviceSize", 104), ("D3D12CoreRegisterLayers", 105),
          ("D3D12CreateRootSignatureDeserializer", 106), ("D3D12CreateVersionedRootSignatureDeserializer", 107),
-         ("D3D12EnableExperimentalFeatures", 109), ("D3D12GetDebugInterface", 102), ("D3D12GetInterface", 110),
+         ("D3D12EnableExperimentalFeatures", 109), ("D3D12GetDebugInterface", 102),
          ("D3D12PIXEventsReplaceBlock", 111), ("D3D12PIXGetThreadInfo", 112), ("D3D12PIXNotifyWakeFromFenceSignal", 113),
          ("D3D12PIXReportCounter", 114), ("D3D12SerializeRootSignature", 115),
          ("D3D12SerializeVersionedRootSignature", 116), ("GetBehaviorValue", 117), ("SetAppCompatStringPointer", 100)]
-D3D12_WRAPPED = [("D3D12CreateDevice", 101, "VyrD3D12CreateDevice")]
+D3D12_WRAPPED = [("D3D12CreateDevice", 101, "VyrD3D12CreateDevice"),
+                 # Agility SDK device creation (ID3D12SDKConfiguration1 / ID3D12DeviceFactory)
+                 ("D3D12GetInterface", 110, "VyrD3D12GetInterface")]
 # d3d11.dll: applications call D3D11On12CreateDevice with the virtual device
 # (Unity does); the wrapper builds it on GPU0's physical device and queues.
 D3D11 = [("CreateDirect3D11DeviceFromDXGIDevice", 16),

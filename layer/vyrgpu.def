@@ -4,6 +4,7 @@ EXPORTS
   VyrCreateDXGIFactory1
   VyrCreateDXGIFactory2
   VyrD3D12CreateDevice
+  VyrD3D12GetInterface
   VyrD3D11On12CreateDevice
   Vyr_dxgi_ApplyCompatResolutionQuirking
   Vyr_dxgi_CompatString
@@ -29,7 +30,6 @@ EXPORTS
   Vyr_d3d12_D3D12CreateVersionedRootSignatureDeserializer
   Vyr_d3d12_D3D12EnableExperimentalFeatures
   Vyr_d3d12_D3D12GetDebugInterface
-  Vyr_d3d12_D3D12GetInterface
   Vyr_d3d12_D3D12PIXEventsReplaceBlock
   Vyr_d3d12_D3D12PIXGetThreadInfo
   Vyr_d3d12_D3D12PIXNotifyWakeFromFenceSignal

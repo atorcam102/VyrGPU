@@ -149,6 +149,61 @@ class VAdapter : public DBase<IDXGIAdapter4> {
 };
 
 // ===========================================================================
+// Native mode: a physical adapter whose GetParent returns the counting
+// factory. Engines such as Unreal create their swap chains through
+// adapter->GetParent(); without this wrapper those swap chains bypass the
+// layer and native frames are not counted.
+class PassAdapter : public DBase<IDXGIAdapter4> {
+ public:
+  PassAdapter(ComPtr<IDXGIAdapter4> r, IDXGIFactory* parent) : r_(r), parent_(parent) {}
+  IDXGIAdapter4* real() { return r_.Get(); }
+  HRESULT STDMETHODCALLTYPE GetParent(REFIID riid, void** pp) override { return parent_->QueryInterface(riid, pp); }
+  HRESULT STDMETHODCALLTYPE EnumOutputs(UINT o, IDXGIOutput** pp) override { return r_->EnumOutputs(o, pp); }
+  HRESULT STDMETHODCALLTYPE GetDesc(DXGI_ADAPTER_DESC* d) override { return r_->GetDesc(d); }
+  HRESULT STDMETHODCALLTYPE CheckInterfaceSupport(REFGUID g, LARGE_INTEGER* v) override {
+    return r_->CheckInterfaceSupport(g, v);
+  }
+  HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_ADAPTER_DESC1* d) override { return r_->GetDesc1(d); }
+  HRESULT STDMETHODCALLTYPE GetDesc2(DXGI_ADAPTER_DESC2* d) override { return r_->GetDesc2(d); }
+  HRESULT STDMETHODCALLTYPE RegisterHardwareContentProtectionTeardownStatusEvent(HANDLE e, DWORD* c) override {
+    return r_->RegisterHardwareContentProtectionTeardownStatusEvent(e, c);
+  }
+  void STDMETHODCALLTYPE UnregisterHardwareContentProtectionTeardownStatus(DWORD c) override {
+    r_->UnregisterHardwareContentProtectionTeardownStatus(c);
+  }
+  HRESULT STDMETHODCALLTYPE QueryVideoMemoryInfo(UINT n, DXGI_MEMORY_SEGMENT_GROUP g,
+                                                 DXGI_QUERY_VIDEO_MEMORY_INFO* i) override {
+    return r_->QueryVideoMemoryInfo(n, g, i);
+  }
+  HRESULT STDMETHODCALLTYPE SetVideoMemoryReservation(UINT n, DXGI_MEMORY_SEGMENT_GROUP g, UINT64 v) override {
+    return r_->SetVideoMemoryReservation(n, g, v);
+  }
+  HRESULT STDMETHODCALLTYPE RegisterVideoMemoryBudgetChangeNotificationEvent(HANDLE e, DWORD* c) override {
+    return r_->RegisterVideoMemoryBudgetChangeNotificationEvent(e, c);
+  }
+  void STDMETHODCALLTYPE UnregisterVideoMemoryBudgetChangeNotification(DWORD c) override {
+    r_->UnregisterVideoMemoryBudgetChangeNotification(c);
+  }
+  HRESULT STDMETHODCALLTYPE GetDesc3(DXGI_ADAPTER_DESC3* d) override { return r_->GetDesc3(d); }
+
+ protected:
+  IUnknown* runtime_delegate() override { return r_.Get(); }
+  bool supports(REFIID riid) override {
+    return riid == __uuidof(IDXGIAdapter) || riid == __uuidof(IDXGIAdapter1) || riid == __uuidof(IDXGIAdapter2) ||
+           riid == __uuidof(IDXGIAdapter3) || riid == __uuidof(IDXGIAdapter4);
+  }
+
+ private:
+  ComPtr<IDXGIAdapter4> r_;
+  ComPtr<IDXGIFactory> parent_;
+};
+
+IUnknown* native_adapter_of(IUnknown* a) {
+  auto* p = a ? dynamic_cast<PassAdapter*>(a) : nullptr;
+  return p ? p->real() : a;
+}
+
+// ===========================================================================
 // VYR_TEARING benchmark knob. Without tearing, a flip-model swap chain caps
 // the frame rate at the display refresh, which hides any difference between
 // configurations. DXGI requires ALLOW_TEARING at creation and on every
@@ -739,7 +794,8 @@ class VFactory : public DBase<IDXGIFactory7> {
       return S_OK;
     }
     if (config().hide_physical && has_virtual()) return DXGI_ERROR_NOT_FOUND;
-    return real_->EnumAdapters1(has_virtual() ? i - 1 : i, pp);
+    HRESULT hr = real_->EnumAdapters1(has_virtual() ? i - 1 : i, pp);
+    return SUCCEEDED(hr) ? pass_adapter(reinterpret_cast<void**>(pp), __uuidof(IDXGIAdapter1)) : hr;
   }
   BOOL STDMETHODCALLTYPE IsCurrent() override { return real_->IsCurrent(); }
   BOOL STDMETHODCALLTYPE IsWindowedStereoEnabled() override { return real_->IsWindowedStereoEnabled(); }
@@ -806,7 +862,8 @@ class VFactory : public DBase<IDXGIFactory7> {
       a.Attach(new VAdapter(this));
       return a->QueryInterface(riid, pp);
     }
-    return real_->EnumAdapterByLuid(l, riid, pp);
+    HRESULT hr = real_->EnumAdapterByLuid(l, riid, pp);
+    return SUCCEEDED(hr) ? pass_adapter(pp, riid) : hr;
   }
   HRESULT STDMETHODCALLTYPE EnumWarpAdapter(REFIID riid, void** pp) override { return real_->EnumWarpAdapter(riid, pp); }
   HRESULT STDMETHODCALLTYPE CheckFeatureSupport(DXGI_FEATURE f, void* d, UINT s) override {
@@ -819,7 +876,8 @@ class VFactory : public DBase<IDXGIFactory7> {
       return a->QueryInterface(riid, pp);
     }
     if (config().hide_physical && has_virtual()) return DXGI_ERROR_NOT_FOUND;
-    return real_->EnumAdapterByGpuPreference(has_virtual() ? i - 1 : i, p, riid, pp);
+    HRESULT hr = real_->EnumAdapterByGpuPreference(has_virtual() ? i - 1 : i, p, riid, pp);
+    return SUCCEEDED(hr) ? pass_adapter(pp, riid) : hr;
   }
   HRESULT STDMETHODCALLTYPE RegisterAdaptersChangedEvent(HANDLE e, DWORD* c) override {
     return real_->RegisterAdaptersChangedEvent(e, c);
@@ -845,6 +903,23 @@ class VFactory : public DBase<IDXGIFactory7> {
   // Tearing is added only to swap chains the layer wraps, because the
   // wrapper must also add the flag to the application's ResizeBuffers calls.
   static bool wraps(VQueue* vq) { return vq || config().mode == Mode::Native; }
+  // Native mode: replaces the returned physical adapter (*pp, interface riid)
+  // by a PassAdapter, so that swap chains created through GetParent are seen.
+  HRESULT pass_adapter(void** pp, REFIID riid) {
+    if (config().mode != Mode::Native || !pp || !*pp) return S_OK;
+    IUnknown* real = static_cast<IUnknown*>(*pp);
+    ComPtr<IDXGIAdapter4> a4;
+    if (FAILED(real->QueryInterface(IID_PPV_ARGS(&a4)))) return S_OK;
+    auto* w = new PassAdapter(a4, this);
+    HRESULT hr = w->QueryInterface(riid, pp);
+    w->Release();
+    if (FAILED(hr)) {
+      *pp = real;  // keep the physical adapter rather than fail the call
+      return S_OK;
+    }
+    real->Release();
+    return S_OK;
+  }
   // Native mode: wrap the real swap chain only to count presented frames.
   HRESULT pass(HRESULT hr, void** pp, REFIID riid) {
     if (FAILED(hr) || config().mode != Mode::Native || !pp || !*pp) return hr;
