@@ -373,7 +373,9 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
         if (mask & (1u << i)) { g = i; break; }
     }
     UINT idx = real_->GetCurrentBackBufferIndex();
+    q_->timer_poll();
     if (g == 0) {
+      q_->timer_end(0);
       // Present queue waits for GPU0's frame work.
       q_->q[0]->Signal(q_->progress[0].Get(), ++q_->progress_v[0]);
       q_->present_q->Wait(q_->progress[0].Get(), q_->progress_v[0]);
@@ -414,6 +416,7 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     S.list_src->Close();
     ID3D12CommandList* ls[] = {S.list_src.Get()};
     q_->q[g]->ExecuteCommandLists(1, ls);
+    q_->timer_end(g);  // frame cost on GPU g includes the cross-adapter copy
     q_->q[g]->Signal(L.x_g.Get(), ++L.xv);
     // GPU0 present queue: staging -> real back buffer, then Present.
     q_->present_q->Wait(L.x_0.Get(), L.xv);

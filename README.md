@@ -62,7 +62,8 @@ These figures measure API coverage and criteria, not speed.
 
 | test | RTX 5070 Ti alone | both GPUs through VyrGPU | gain |
 |---|---|---|---|
-| GPU-bound D3D12 rendering, unmodified app, AFR 4:1 | 112.1 fps | 127.8 fps | **+14.0 %** (images pixel-identical) |
+| GPU-bound D3D12 rendering, unmodified app, hand-tuned AFR 4:1 | 112.1 fps | 127.8 fps | **+14.0 %** (images pixel-identical) |
+| Same, adaptive AFR (default, no tuning) | 115.3 fps | 128.6 fps | **+11.5 %** |
 | Compute, data resident on the GPUs | 11.40 ms | 9.07 ms | **+25.7 %** |
 | Dependent stencil (64 KiB halo per chunk) | 22.41 ms | 19.84 ms | **+13.0 %** |
 | Transfer-bound compute over the x1 link | — | scheduler keeps it on the 5070 Ti | 0 % (2060 would make it slower) |
@@ -105,7 +106,7 @@ changes.
 
 Environment variables:
 * `VYR_MODE=afr|broadcast|primary`
-* `VYR_AFR=0,0,1` (frame pattern)
+* `VYR_AFR=auto` (default: adaptive frame sharing from measured GPU frame cost) or a fixed pattern such as `0,0,0,0,1`
 * `VYR_HIDE=1` (hide the physical adapters)
 * `VYR_CAPTURE=N` (save presented frame N)
 * `VYR_DRED=1` (device-removed diagnostics)

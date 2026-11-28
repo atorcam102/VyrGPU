@@ -33,7 +33,8 @@ constexpr int kMaxGpus = 4;
 // ---------------------------------------------------------------------------
 // Configuration (environment variables, read once).
 //   VYR_MODE    = afr (default) | broadcast | primary
-//   VYR_AFR     = comma separated GPU pattern per frame, e.g. "0,1" or "0,0,0,1"
+//   VYR_AFR     = comma separated GPU pattern per frame, e.g. "0,1" or "0,0,0,1",
+//                 or "auto" (adaptive weighting from GPU timestamps)
 //   VYR_HIDE    = 1 hides the physical adapters from enumeration
 //   VYR_DEFAULT = 1 makes D3D12CreateDevice(nullptr) use the virtual adapter
 //   VYR_LOG     = 0 none, 1 info (default), 2 verbose
@@ -41,6 +42,7 @@ enum class Mode { AFR, Broadcast, Primary };
 struct Config {
   Mode mode = Mode::AFR;
   std::vector<int> afr_pattern = {0, 1};
+  bool afr_auto = true;  // default; an explicit VYR_AFR pattern turns it off
   bool hide_physical = false;
   bool default_virtual = true;
   int log_level = 1;

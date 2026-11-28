@@ -3,34 +3,34 @@
     "exe": "dx12_spin.exe",
     "load": 0,
     "instances": 1,
-    "frames": 240,
+    "frames": 300,
     "capture_frame": 201
   },
   "runs": [
     {
       "exit_code": 0,
-      "fps": 2447.2,
-      "ms_per_frame": 0.409,
+      "fps": 12073.7,
+      "ms_per_frame": 0.083,
       "image_hash": "22b42c91625f54d0",
       "adapter": "NVIDIA GeForce RTX 5070 Ti  (VendorId 0x10de, 15995 MiB dedicated)",
       "log_tail": [
         "  [3] Microsoft Basic Render Driver (0 MiB)",
         "Captured frame 201 -> native.bmp  (image hash 22b42c91625f54d0)",
-        "Rendered 240 frames, 2447.2 fps (0.409 ms/frame) excluding 30 warm-up frames"
+        "Rendered 300 frames, 12073.7 fps (0.083 ms/frame) excluding 30 warm-up frames"
       ],
       "name": "native",
       "env": {}
     },
     {
       "exit_code": 0,
-      "fps": 1491.9,
-      "ms_per_frame": 0.67,
+      "fps": 4679.2,
+      "ms_per_frame": 0.214,
       "image_hash": "22b42c91625f54d0",
       "adapter": "VyrGPU Virtual Graphics Adapter  (VendorId 0x5659, 21950 MiB dedicated)",
       "log_tail": [
         "  [4] Microsoft Basic Render Driver (0 MiB)",
         "Captured frame 201 -> vyr_primary.bmp  (image hash 22b42c91625f54d0)",
-        "Rendered 240 frames, 1491.9 fps (0.670 ms/frame) excluding 30 warm-up frames"
+        "Rendered 300 frames, 4679.2 fps (0.214 ms/frame) excluding 30 warm-up frames"
       ],
       "name": "vyr_primary",
       "env": {
@@ -38,17 +38,18 @@
       },
       "vyrgpu_stats": {
         "mode": "primary",
+        "afr_auto": true,
         "afr_pattern": [
           0,
           1
         ],
-        "frames": 240,
+        "frames": 300,
         "gpus": [
           {
             "index": 0,
             "name": "NVIDIA GeForce RTX 5070 Ti",
-            "frames_rendered": 240,
-            "command_lists_executed": 241
+            "frames_rendered": 300,
+            "command_lists_executed": 301
           },
           {
             "index": 1,
@@ -58,19 +59,24 @@
           }
         ],
         "cross_adapter_composites": 0,
-        "upload_sync_bytes": 446584
+        "upload_sync_bytes": 492664,
+        "capture": {
+          "frame": -1,
+          "rendered_by_gpu": -1,
+          "image_hash": "0000000000000000"
+        }
       }
     },
     {
       "exit_code": 0,
-      "fps": 212.3,
-      "ms_per_frame": 4.711,
+      "fps": 212.8,
+      "ms_per_frame": 4.7,
       "image_hash": "22b42c91625f54d0",
       "adapter": "VyrGPU Virtual Graphics Adapter  (VendorId 0x5659, 21950 MiB dedicated)",
       "log_tail": [
         "  [4] Microsoft Basic Render Driver (0 MiB)",
         "Captured frame 201 -> vyr_afr_1.bmp  (image hash 22b42c91625f54d0)",
-        "Rendered 240 frames, 212.3 fps (4.711 ms/frame) excluding 30 warm-up frames"
+        "Rendered 300 frames, 212.8 fps (4.700 ms/frame) excluding 30 warm-up frames"
       ],
       "name": "vyr_afr_1",
       "env": {
@@ -79,10 +85,11 @@
       },
       "vyrgpu_stats": {
         "mode": "afr",
+        "afr_auto": false,
         "afr_pattern": [
           1
         ],
-        "frames": 240,
+        "frames": 300,
         "gpus": [
           {
             "index": 0,
@@ -93,24 +100,29 @@
           {
             "index": 1,
             "name": "NVIDIA GeForce RTX 2060",
-            "frames_rendered": 239,
-            "command_lists_executed": 241
+            "frames_rendered": 299,
+            "command_lists_executed": 301
           }
         ],
-        "cross_adapter_composites": 239,
-        "upload_sync_bytes": 446584
+        "cross_adapter_composites": 299,
+        "upload_sync_bytes": 492664,
+        "capture": {
+          "frame": -1,
+          "rendered_by_gpu": -1,
+          "image_hash": "0000000000000000"
+        }
       }
     },
     {
       "exit_code": 0,
-      "fps": 420.1,
-      "ms_per_frame": 2.38,
+      "fps": 423.7,
+      "ms_per_frame": 2.36,
       "image_hash": "22b42c91625f54d0",
       "adapter": "VyrGPU Virtual Graphics Adapter  (VendorId 0x5659, 21950 MiB dedicated)",
       "log_tail": [
         "  [4] Microsoft Basic Render Driver (0 MiB)",
         "Captured frame 201 -> vyr_afr_01.bmp  (image hash 22b42c91625f54d0)",
-        "Rendered 240 frames, 420.1 fps (2.380 ms/frame) excluding 30 warm-up frames"
+        "Rendered 300 frames, 423.7 fps (2.360 ms/frame) excluding 30 warm-up frames"
       ],
       "name": "vyr_afr_01",
       "env": {
@@ -119,39 +131,45 @@
       },
       "vyrgpu_stats": {
         "mode": "afr",
+        "afr_auto": false,
         "afr_pattern": [
           0,
           1
         ],
-        "frames": 240,
+        "frames": 300,
         "gpus": [
           {
             "index": 0,
             "name": "NVIDIA GeForce RTX 5070 Ti",
-            "frames_rendered": 120,
-            "command_lists_executed": 121
+            "frames_rendered": 150,
+            "command_lists_executed": 151
           },
           {
             "index": 1,
             "name": "NVIDIA GeForce RTX 2060",
-            "frames_rendered": 120,
-            "command_lists_executed": 122
+            "frames_rendered": 150,
+            "command_lists_executed": 152
           }
         ],
-        "cross_adapter_composites": 120,
-        "upload_sync_bytes": 446584
+        "cross_adapter_composites": 150,
+        "upload_sync_bytes": 492664,
+        "capture": {
+          "frame": -1,
+          "rendered_by_gpu": -1,
+          "image_hash": "0000000000000000"
+        }
       }
     },
     {
       "exit_code": 0,
-      "fps": 1812.3,
-      "ms_per_frame": 0.552,
+      "fps": 4674.6,
+      "ms_per_frame": 0.214,
       "image_hash": "22b42c91625f54d0",
       "adapter": "VyrGPU Virtual Graphics Adapter  (VendorId 0x5659, 21950 MiB dedicated)",
       "log_tail": [
         "  [4] Microsoft Basic Render Driver (0 MiB)",
         "Captured frame 201 -> vyr_broadcast.bmp  (image hash 22b42c91625f54d0)",
-        "Rendered 240 frames, 1812.3 fps (0.552 ms/frame) excluding 30 warm-up frames"
+        "Rendered 300 frames, 4674.6 fps (0.214 ms/frame) excluding 30 warm-up frames"
       ],
       "name": "vyr_broadcast",
       "env": {
@@ -159,27 +177,33 @@
       },
       "vyrgpu_stats": {
         "mode": "broadcast",
+        "afr_auto": true,
         "afr_pattern": [
           0,
           1
         ],
-        "frames": 240,
+        "frames": 300,
         "gpus": [
           {
             "index": 0,
             "name": "NVIDIA GeForce RTX 5070 Ti",
-            "frames_rendered": 240,
-            "command_lists_executed": 241
+            "frames_rendered": 300,
+            "command_lists_executed": 301
           },
           {
             "index": 1,
             "name": "NVIDIA GeForce RTX 2060",
             "frames_rendered": 0,
-            "command_lists_executed": 241
+            "command_lists_executed": 301
           }
         ],
         "cross_adapter_composites": 0,
-        "upload_sync_bytes": 446584
+        "upload_sync_bytes": 492664,
+        "capture": {
+          "frame": -1,
+          "rendered_by_gpu": -1,
+          "image_hash": "0000000000000000"
+        }
       }
     }
   ],

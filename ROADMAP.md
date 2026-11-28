@@ -40,7 +40,8 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ✅ AFR / broadcast / primary execution; cross-adapter frame compositing; parallel present queue
 - ✅ Unmodified D3D12 program rendered by both GPUs, pixel-identical to native
 - ✅ GPU-bound rendering faster than the RTX 5070 Ti alone: 127.8 vs 112.1 fps (+14.0%, AFR 4:1)
-- ⏳ Adaptive AFR weighting from measured per-GPU frame times (ideal for this pair ≈ 1.27×)
+- ✅ Adaptive AFR (default): GPU-timestamp weighting + present-rate hill climbing; +11.5% with no tuning, light loads keep the 2060 out
+- ⏳ Close the gap between adaptive AFR (+11.5%) and the hand-tuned optimum (+14.1%); ideal for this pair ≈ 1.27×
 - ✅ Proof with Microsoft's official DirectX-Graphics-Samples, unmodified: 5 HelloWorld samples (Agility SDK 1.618, delay-loaded d3d12) rendered alternately by both GPUs, identical frames in every mode
 - ⏳ Interfaces `ID3D12Device1..N`, `ID3D12GraphicsCommandList1..N` (needed by real engines)
 - ⏳ Deferred command stream: record once, replay only on the executing GPU (removes the duplicated CPU recording)

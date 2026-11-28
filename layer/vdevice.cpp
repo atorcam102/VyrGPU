@@ -219,7 +219,92 @@ void VQueue::enable_presentation() {
   }
   for (int g = 0; g < dev_->n(); ++g) dev_->d(g)->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&progress[g]));
   dev_->d(0)->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&present_progress));
+  // Frame timers (one per GPU, direct queues only).
+  if (desc_.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
+    bool ok = true;
+    for (int g = 0; g < dev_->n() && ok; ++g) {
+      FrameTimer& t = timer[g];
+      ID3D12Device* d = dev_->d(g);
+      D3D12_QUERY_HEAP_DESC qh{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kTimerRing * 2, 0};
+      ok = SUCCEEDED(d->CreateQueryHeap(&qh, IID_PPV_ARGS(&t.heap)));
+      D3D12_HEAP_PROPERTIES hp{};
+      hp.Type = D3D12_HEAP_TYPE_READBACK;
+      D3D12_RESOURCE_DESC rd{};
+      rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+      rd.Width = kTimerRing * 2 * sizeof(UINT64);
+      rd.Height = rd.DepthOrArraySize = rd.MipLevels = 1;
+      rd.SampleDesc.Count = 1;
+      rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+      ok = ok && SUCCEEDED(d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                      nullptr, IID_PPV_ARGS(&t.rb)));
+      ok = ok && SUCCEEDED(t.rb->Map(0, nullptr, reinterpret_cast<void**>(&t.rbp)));
+      for (int i = 0; ok && i < kTimerRing * 2; ++i) {
+        ok = SUCCEEDED(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&t.alloc[i]))) &&
+             SUCCEEDED(d->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, t.alloc[i].Get(), nullptr,
+                                            IID_PPV_ARGS(&t.list[i])));
+        if (ok) t.list[i]->Close();
+      }
+      ok = ok && SUCCEEDED(d->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&t.fence)));
+      UINT64 f = 0;
+      ok = ok && SUCCEEDED(q[g]->GetTimestampFrequency(&f));
+      t.freq = double(f);
+    }
+    timers_ready = ok;
+    if (!ok) VLOG("frame timers unavailable: adaptive AFR falls back to the fixed pattern");
+  }
   VLOG("presentation enabled: dedicated GPU0 present queue created (parallel AFR)");
+}
+
+void VQueue::timer_begin(int g) {
+  if (!timers_ready || !dev_->presented_once() || !config().afr_auto || !dev_->timing_wanted()) return;
+  std::lock_guard<std::mutex> lk(timer_mu);
+  FrameTimer& t = timer[g];
+  if (t.open_slot >= 0) return;  // frame already stamped on this GPU
+  int s = int(t.next % kTimerRing);
+  if (t.slot_pending[s]) return;  // ring full: skip timing this frame rather than block
+  t.alloc[2 * s]->Reset();
+  t.list[2 * s]->Reset(t.alloc[2 * s].Get(), nullptr);
+  t.list[2 * s]->EndQuery(t.heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * s);
+  t.list[2 * s]->Close();
+  ID3D12CommandList* l[] = {t.list[2 * s].Get()};
+  q[g]->ExecuteCommandLists(1, l);
+  t.open_slot = s;
+  ++t.next;
+}
+
+void VQueue::timer_end(int g) {
+  if (!timers_ready) return;
+  std::lock_guard<std::mutex> lk(timer_mu);
+  FrameTimer& t = timer[g];
+  int s = t.open_slot;
+  if (s < 0) return;
+  ID3D12GraphicsCommandList* l = t.list[2 * s + 1].Get();
+  t.alloc[2 * s + 1]->Reset();
+  l->Reset(t.alloc[2 * s + 1].Get(), nullptr);
+  l->EndQuery(t.heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * s + 1);
+  l->ResolveQueryData(t.heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * s, 2, t.rb.Get(), 2 * s * sizeof(UINT64));
+  l->Close();
+  ID3D12CommandList* ls[] = {l};
+  q[g]->ExecuteCommandLists(1, ls);
+  q[g]->Signal(t.fence.Get(), ++t.fence_v);
+  t.slot_fence[s] = t.fence_v;
+  t.slot_pending[s] = true;
+  t.open_slot = -1;
+}
+
+void VQueue::timer_poll() {
+  if (!timers_ready) return;
+  std::lock_guard<std::mutex> lk(timer_mu);
+  for (int g = 0; g < dev_->n(); ++g) {
+    FrameTimer& t = timer[g];
+    UINT64 done = t.fence->GetCompletedValue();
+    for (int s = 0; s < kTimerRing; ++s) {
+      if (!t.slot_pending[s] || t.slot_fence[s] > done) continue;
+      UINT64 a = t.rbp[2 * s], b = t.rbp[2 * s + 1];
+      if (b > a && t.freq > 0) dev_->report_frame_cost(g, double(b - a) / t.freq);
+      t.slot_pending[s] = false;
+    }
+  }
 }
 
 void VQueue::ExecuteCommandLists(UINT n, ID3D12CommandList* const* lists) {
@@ -230,6 +315,7 @@ void VQueue::ExecuteCommandLists(UINT n, ID3D12CommandList* const* lists) {
   for (int g = 0; g < dev_->n(); ++g) {
     if (!(mask & (1u << g))) continue;
     if (writer < 0) writer = g;
+    if (present_q) timer_begin(g);
     for (UINT i = 0; i < n && i < 64; ++i) pl[i] = static_cast<VList*>(lists[i])->l[g].Get();
     q[g]->ExecuteCommandLists(std::min<UINT>(n, 64), pl);
     stats().lists_on[g] += n;
@@ -379,7 +465,14 @@ void VDevice::sync_uploads() {
   stats().upload_sync_bytes += b;
 }
 
+void VDevice::report_frame_cost(int g, double s) {
+  // Exponential moving average; the first samples initialise directly.
+  cost_[g] = samples_[g] == 0 ? s : 0.8 * cost_[g] + 0.2 * s;
+  ++samples_[g];
+}
+
 int VDevice::frame_gpu() {
+  if (config().afr_auto) return std::clamp(cur_gpu_, 0, n_ - 1);
   const auto& p = config().afr_pattern;
   int g = p.empty() ? 0 : p[frame_ % p.size()];
   return std::clamp(g, 0, n_ - 1);
@@ -401,6 +494,73 @@ void VDevice::advance_frame(int g) {
   stats().frames_on[g]++;
   presented_once_ = true;
   uint64_t f = ++frame_;
+  if (config().afr_auto) {
+    // Each GPU gets frames in proportion to its measured frame throughput
+    // (1 / GPU time per frame, cross-adapter copy included), spread with
+    // error diffusion. GPUs below 4% share are left out but re-probed
+    // every 240 frames so a changing workload is noticed.
+    bool warm = true;
+    for (int i = 0; i < n_; ++i) warm = warm && samples_[i] >= 4;
+    if (!warm) {
+      cur_gpu_ = int(f % uint64_t(n_));
+    } else if (f % 240 == 0) {
+      cur_gpu_ = int((f / 240) % uint64_t(n_));
+    } else {
+      // Feedback window: present rate over kWin frames.
+      constexpr uint64_t kWin = 48;
+      LARGE_INTEGER qf, qc;
+      QueryPerformanceFrequency(&qf);
+      QueryPerformanceCounter(&qc);
+      double now = double(qc.QuadPart) / double(qf.QuadPart);
+      if (win_frames_ == 0) win_t0_ = now;
+      if (++win_frames_ > kWin) {
+        double fps = double(win_frames_ - 1) / (now - win_t0_);
+        if (best_fps_ == 0) {
+          best_fps_ = fps;
+          best_alpha_ = alpha_;
+        } else if (fps > best_fps_ * 1.005) {
+          best_fps_ = fps;
+          best_alpha_ = alpha_;
+        } else {
+          dir_ = -dir_;
+          step_ = std::max(0.02, step_ * 0.5);
+          alpha_ = best_alpha_;
+        }
+        alpha_ = std::clamp(alpha_ + dir_ * step_, 0.0, 2.0);
+        win_frames_ = 0;
+      }
+      double inv[kMaxGpus] = {}, sum = 0;
+      for (int i = 0; i < n_; ++i) sum += inv[i] = cost_[i] > 0 ? 1.0 / cost_[i] : 0.0;
+      double wv[kMaxGpus] = {}, secondary = 0;
+      for (int i = 1; i < n_; ++i) {
+        wv[i] = sum > 0 ? alpha_ * inv[i] / sum : 0.0;
+        if (wv[i] < 0.04) wv[i] = 0.0;
+        secondary += wv[i];
+      }
+      if (secondary > 0.95) {
+        for (int i = 1; i < n_; ++i) wv[i] *= 0.95 / secondary;
+        secondary = 0.95;
+      }
+      wv[0] = 1.0 - secondary;
+      int best = 0;
+      for (int i = 0; i < n_; ++i) {
+        double w = wv[i];
+        acc_[i] += w;
+        if (acc_[i] > acc_[best]) best = i;
+      }
+      acc_[best] -= 1.0;
+      cur_gpu_ = best;
+      if (f % 240 == 1) {
+        char buf[256];
+        int o = snprintf(buf, sizeof(buf), "adaptive AFR:");
+        for (int i = 0; i < n_ && o < int(sizeof(buf)); ++i)
+          o += snprintf(buf + o, sizeof(buf) - o, " gpu%d %.2f ms/frame share %.0f%%", i, cost_[i] * 1e3,
+                        100.0 * wv[i]);
+        o += snprintf(buf + o, sizeof(buf) - o, " (alpha %.2f, best %.1f fps)", alpha_, best_fps_);
+        VLOG("%s", buf);
+      }
+    }
+  }
   if (f % 240 == 0) write_stats_file();
 }
 

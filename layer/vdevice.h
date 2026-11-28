@@ -241,6 +241,31 @@ class VQueue : public VChild<ID3D12CommandQueue> {
   UINT64 present_progress_v = 0;
   std::mutex mu;
 
+  // Per-GPU frame timing for adaptive AFR: a timestamp before the frame's
+  // first submission and one after its last work (including the
+  // cross-adapter copy for secondary GPUs), resolved to a readback ring.
+  static constexpr int kTimerRing = 8;
+  struct FrameTimer {
+    ComPtr<ID3D12QueryHeap> heap;
+    ComPtr<ID3D12Resource> rb;
+    UINT64* rbp = nullptr;
+    ComPtr<ID3D12CommandAllocator> alloc[kTimerRing * 2];
+    ComPtr<ID3D12GraphicsCommandList> list[kTimerRing * 2];
+    ComPtr<ID3D12Fence> fence;
+    UINT64 fence_v = 0;
+    UINT64 slot_fence[kTimerRing] = {};
+    bool slot_pending[kTimerRing] = {};
+    double freq = 0;
+    int open_slot = -1;
+    uint64_t next = 0;
+  };
+  FrameTimer timer[kMaxGpus];
+  bool timers_ready = false;
+  std::mutex timer_mu;
+  void timer_begin(int g);
+  void timer_end(int g);
+  void timer_poll();
+
   void STDMETHODCALLTYPE UpdateTileMappings(ID3D12Resource*, UINT, const D3D12_TILED_RESOURCE_COORDINATE*,
                                             const D3D12_TILE_REGION_SIZE*, ID3D12Heap*, UINT,
                                             const D3D12_TILE_RANGE_FLAGS*, const UINT*, const UINT*,
@@ -296,6 +321,15 @@ class VDevice : public VBase<ID3D12Device> {
   uint32_t targets();
   int frame_gpu();
   void advance_frame(int gpu_used);
+  // Adaptive AFR: measured GPU time of one frame on GPU g (seconds).
+  void report_frame_cost(int g, double seconds);
+  // Timestamps cost two extra submissions per frame: after warm-up only one
+  // frame in eight is timed.
+  bool timing_wanted() const {
+    for (int i = 0; i < n_; ++i)
+      if (samples_[i] < 4) return true;
+    return frame_ % 8 == 0;
+  }
   bool presented_once() const { return presented_once_; }
   uint64_t frame() const { return frame_; }
 
@@ -375,6 +409,19 @@ class VDevice : public VBase<ID3D12Device> {
   std::unordered_set<VResource*> uploads_;
   std::atomic<uint64_t> frame_{0};
   std::atomic<bool> presented_once_{false};
+  // adaptive AFR state
+  double cost_[kMaxGpus] = {};
+  int samples_[kMaxGpus] = {};
+  double acc_[kMaxGpus] = {};
+  int cur_gpu_ = 0;
+  // Throughput feedback: secondary shares are scaled by alpha_, tuned by
+  // hill climbing on the measured present rate (captures in-order
+  // presentation, frame-latency limits and link costs that per-GPU GPU
+  // timestamps cannot see).
+  double alpha_ = 1.0, best_alpha_ = 1.0, best_fps_ = 0, step_ = 0.15;
+  int dir_ = -1;
+  uint64_t win_frames_ = 0;
+  double win_t0_ = 0;
   std::atomic<uint32_t> logged_unsupported_{0};
 };
 

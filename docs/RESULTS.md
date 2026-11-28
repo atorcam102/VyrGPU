@@ -175,6 +175,35 @@ weighting) and the copy over the x1 link.
   cross-adapter copy of the finished frame. At 1280×720×4 B = 3.7 MB over
   0.8 GB/s that is ≈ 4.6 ms, consistent with the 4.71 ms all-on-GPU1 result.
 
+### 4a. Adaptive AFR (`VYR_AFR=auto`, default) (`layer_afr_auto_gpubound.json`, `layer_auto_light.json`)
+
+How it works:
+1. GPU timestamps measure the cost of each frame on each GPU, with the
+   cross-adapter copy included. After warm-up only 1 frame in 8 is timed.
+2. Frames are shared in proportion to measured throughput, spread by error
+   diffusion.
+3. The secondary GPUs' share is then tuned by hill climbing on the actual
+   present rate.
+4. A GPU below a 4% share is left out and re-probed every 240 frames.
+
+GPU-bound frames, 1200 frames (MEASURED):
+
+| configuration | frames GPU0 / GPU1 | fps | vs native |
+|---|---|---|---|
+| native RTX 5070 Ti | — | 115.3 | — |
+| fixed 3:1 | 900 / 300 | 123.7 | +7.3 % |
+| **fixed 4:1** (hand-tuned best) | 960 / 240 | **131.6** | **+14.1 %** |
+| fixed 5:1 | 1000 / 200 | 119.4 | +3.6 % |
+| **auto** (no tuning) | 952 / 248 | **128.6** | **+11.5 %** |
+
+Light frames, 600 frames: auto keeps the 2060 almost unused (594 / 6
+frames) and runs at 0.183 ms/frame. The fixed "0,1" pattern takes
+2.36 ms/frame. Images were identical to native in every run.
+
+Auto is 2.3% below the best hand-tuned pattern: the hill climbing still
+oscillates slightly around the optimum. It is the default because it never
+needs per-application tuning and it never makes light workloads slower.
+
 ### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)
 
 Source: github.com/microsoft/DirectX-Graphics-Samples at commit `68a2b1e9`, D3D12HelloWorld.

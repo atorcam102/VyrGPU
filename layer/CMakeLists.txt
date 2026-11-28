@@ -19,6 +19,7 @@ add_library(vyrgpu SHARED
   vyrgpu.def
 )
 target_link_libraries(vyrgpu PRIVATE d3d12 dxgi)
+target_compile_definitions(vyrgpu PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(vyrgpu PROPERTIES OUTPUT_NAME vyrgpu)
 
 foreach(fwd dxgi d3d12)

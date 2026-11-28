@@ -34,7 +34,10 @@ const Config& config() {
     if (m == "broadcast") k.mode = Mode::Broadcast;
     else if (m == "primary") k.mode = Mode::Primary;
     std::string p = env("VYR_AFR");
-    if (!p.empty()) {
+    if (p == "auto") {
+      k.afr_auto = true;
+    } else if (!p.empty()) {
+      k.afr_auto = false;
       k.afr_pattern.clear();
       std::stringstream ss(p);
       std::string t;
@@ -140,8 +143,9 @@ void write_stats_file() {
   auto& ps = physical();
   FILE* f = _wfopen((g_exe_dir + L"vyrgpu_stats.json").c_str(), L"w");
   if (!f) return;
-  fprintf(f, "{\n  \"mode\": \"%s\",\n  \"afr_pattern\": [",
-          config().mode == Mode::AFR ? "afr" : config().mode == Mode::Broadcast ? "broadcast" : "primary");
+  fprintf(f, "{\n  \"mode\": \"%s\",\n  \"afr_auto\": %s,\n  \"afr_pattern\": [",
+          config().mode == Mode::AFR ? "afr" : config().mode == Mode::Broadcast ? "broadcast" : "primary",
+          config().afr_auto ? "true" : "false");
   for (size_t i = 0; i < config().afr_pattern.size(); ++i) fprintf(f, "%s%d", i ? ", " : "", config().afr_pattern[i]);
   fprintf(f, "],\n  \"frames\": %llu,\n  \"gpus\": [\n", (unsigned long long)s.frames.load());
   for (size_t g = 0; g < ps.descs.size(); ++g) {

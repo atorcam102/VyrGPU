@@ -71,6 +71,11 @@ limit is lowered and the allocation retried.
   GPUs downshift their links (measured).
 
 ### Transparent layer (`layer/`)
+Frame scheduling (`VYR_AFR=auto`, default): per-GPU frame cost from GPU
+timestamps (1 frame in 8 after warm-up), shares proportional to throughput,
+error-diffusion pacing, and hill climbing of the secondary share on the
+measured present rate.
+
 See `VIRTUAL_ADAPTER_RESEARCH.md` §3 for the full mechanism and findings.
 
 ## Design rules
