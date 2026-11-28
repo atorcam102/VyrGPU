@@ -51,6 +51,9 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ✅ `VYR_MODE=native` single-GPU baseline with the same fps logging; `VYR_TEARING=1` benchmark knob
 - ⏳ GPU-bound gameplay measurement in a real D3D12 game (Supermarket Simulator's D3D12 path hangs the GPU in gameplay natively, without VyrGPU); D3D11On12 work mirrored to secondary GPUs
 - ⏳ D3D11 virtualization (most games default to D3D11, which runs on one GPU today)
+- ✅ Agility SDK device creation virtualized: `D3D12GetInterface` → `ID3D12SDKConfiguration1::CreateDeviceFactory` → `ID3D12DeviceFactory::CreateDevice` (verified with `dx12_spin --device-factory`)
+- ✅ Native-mode frame counting for engines that create swap chains through `adapter->GetParent()`
+- ⏳ Unreal Engine 5 games: device creation bypasses the app-local `d3d12.dll` (functions resolved by name, most likely from System32), so the game gets a plain GPU0 device. Needs a project decision: intercepting `GetProcAddress`/`LoadLibraryExW` in the application conflicts with AGENTS.md rules 4–5
 - ⏳ Unreal Engine title (Terroro or the UE 5.8 editor) as second engine
 - ⏳ Deferred command stream: record once, replay only on the executing GPU (removes the duplicated CPU recording)
 - ⏳ Inter-frame dependency tracking for AFR (copy resources written in frame N to the other GPU when read later)

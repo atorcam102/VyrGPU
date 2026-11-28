@@ -319,6 +319,45 @@ In-game D3D12 runs were stopped to avoid more GPU resets. The save files
 were write-protected during the tests and verified byte-identical
 afterwards. A GPU-bound gameplay measurement needs another D3D12 title.
 
+### 4e. Unreal Engine 5 game: not virtualized yet (`real_app_unreal.json`)
+
+Application: **Terroro** (Unreal Engine 5, Steam build, D3D12 by default).
+It runs unmodified from a copy of the install folder with the four layer
+DLLs next to `Terroro-Win64-Shipping.exe`. Only the main menu could be
+tested, because the game window could not be driven.
+
+RTX 5070 Ti alone (MEASURED, `VYR_MODE=native`, 90 s runs): **60.0 fps**
+in the menu with the GPU about 20 % busy. The cap stays when V-Sync and
+`t.MaxFPS` are disabled through the user `Engine.ini`, so the game limits
+the menu itself.
+
+Through VyrGPU, the game **is not virtualized**:
+- the game sees the VyrGPU adapter (`CreateDXGIFactory1` goes through the
+  layer);
+- `D3D12CreateDevice` and `D3D12GetInterface` never reach the app-local
+  `d3d12.dll`. The executable imports only the root-signature serializers
+  from `d3d12.dll` and resolves the device functions by name;
+- the runtime receives the virtual adapter, resolves it to GPU0 and returns
+  a plain RTX 5070 Ti device. The RTX 2060 stays at 0 %.
+
+The most likely cause is that the engine loads `d3d12.dll` from System32
+explicitly. This is an inference from the observations above and was not
+traced with a debugger. Intercepting it would mean hooking the
+application's `GetProcAddress` or `LoadLibraryExW`, which AGENTS.md
+(rules 4–5) does not allow without a project decision. It is listed as an
+open item in the roadmap.
+
+Two layer changes came out of this test:
+1. **Native mode wraps physical adapters.** Engines create their swap
+   chain through `adapter->GetParent()`. Native frames are now counted
+   in that case too, which made the 60.0 fps baseline possible.
+2. **The Agility SDK device-creation path is virtualized.**
+   `D3D12GetInterface` → `ID3D12SDKConfiguration1::CreateDeviceFactory` →
+   `ID3D12DeviceFactory::CreateDevice` now builds the virtual device, and
+   the physical devices come from the application's own factory.
+   `dx12_spin --device-factory` verifies it: 120 / 120 frames on the two
+   GPUs, images identical to native in every mode.
+
 ### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)
 
 Source: github.com/microsoft/DirectX-Graphics-Samples at commit `68a2b1e9`, D3D12HelloWorld.

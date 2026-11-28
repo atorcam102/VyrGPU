@@ -78,6 +78,7 @@ These figures measure API coverage and criteria, not speed.
 | Transfer-bound compute over the x1 link | — | scheduler keeps it on the 5070 Ti | 0 % (2060 would make it slower) |
 | Real game (Unity 6, unmodified, D3D12) | Renderer: RTX 5070 Ti, 16 GB | **Renderer: "VyrGPU Virtual Graphics Adapter", 21950 MB**; RTX 2060 renders its frames correctly in AFR | runs ✅ |
 | Same game, main menu 3D scene (game caps at 240 fps; 5070 Ti only 12 % busy) | 239.97 fps | 238.68 fps (AFR 4:1), 235.75 fps (adaptive) | **−0.5 % / −1.8 %**: no GPU-bound work to share; virtualization cost only. Gameplay not measurable: the game's D3D12 path hangs the 5070 Ti natively, without VyrGPU |
+| Unreal Engine 5 game (Terroro, menu) | 60.0 fps (game cap, GPU 20 % busy) | **not virtualized**: UE5 resolves `D3D12CreateDevice` itself, bypassing the app-local DLL; the game runs on the 5070 Ti alone | open (see ROADMAP) |
 | VRAM usable as one logical space | 15.62 GiB physical (13.75 GiB usable fully resident) | 18.50 GiB resident, verified | **+18.4 %** vs physical, **+34.5 %** vs usable |
 
 ## Build
