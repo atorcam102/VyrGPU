@@ -282,9 +282,42 @@ What this game required, now part of the layer:
    official `D3D12Core.dll` 1.618.3 was added (Microsoft NuGet package);
    the user's Steam install was not touched.
 
-Not measured yet: gameplay fps. The tested scenes (splash, main menu) are
-CPU-bound or very light. Measuring GPU-bound gameplay needs driving the
-game into a save.
+**Frame rate, RTX 5070 Ti alone vs VyrGPU** (MEASURED, main menu 3D street
+scene, 1920×1080 full screen, quality ALTA, game fps limit "Ilimitado",
+V-Sync off, 60 s per run, mean after 25 s):
+
+| configuration | fps | vs 5070 Ti alone | frames 5070 Ti / 2060 | GPU busy 5070 Ti / 2060 |
+|---|---|---|---|---|
+| RTX 5070 Ti alone (`VYR_MODE=native`) | 239.97 | — | all / 0 | 12 % / 0 % |
+| VyrGPU, adaptive AFR (default) | 235.75 | **−1.8 %** | 13,647 / 33 | 14 % / 2 % |
+| VyrGPU, AFR `0,0,0,0,1` | 238.68 | **−0.5 %** | 10,944 / 2,736 | 13 % / 52 % |
+
+There is no gain in this scene, and none is possible: the game stops at
+exactly 240 fps, the display refresh, although it presents with
+SyncInterval 0 and `DXGI_PRESENT_ALLOW_TEARING` (logged by the layer). The
+cap is the game's own frame limiter, and the RTX 5070 Ti is only 12 % busy
+at the cap. A second GPU can only help when the first one is the
+bottleneck. What the table does show is the cost of the virtualization in a
+real engine: 0.5–1.8 %. The RTX 2060 really renders one frame in five in the
+fixed-pattern run, and the picture stays correct. The same result was
+measured at quality BAJA, windowed, and with the new `VYR_TEARING=1` knob:
+native 239.97–239.99 fps, VyrGPU 235.5–239.5 fps.
+
+**Gameplay could not be measured with this game.** Loading the save
+("Continuar") under `-force-d3d12` hung the RTX 5070 Ti twice, with the GPU
+alone:
+- once with the layer in native mode;
+- once with no VyrGPU DLL in the folder at all.
+
+Each time:
+- Unity logged `Device removed reason (887a0006)`, which is `DXGI_ERROR_DEVICE_HUNG`;
+- Windows logged `nvlddmkm` event 153.
+
+The game's D3D12 path is not stable in gameplay on this system, independently
+of VyrGPU. Its default renderer is D3D11, which VyrGPU does not virtualize.
+In-game D3D12 runs were stopped to avoid more GPU resets. The save files
+were write-protected during the tests and verified byte-identical
+afterwards. A GPU-bound gameplay measurement needs another D3D12 title.
 
 ### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)
 

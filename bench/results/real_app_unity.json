@@ -66,5 +66,71 @@
       }
     }
   ],
-  "visual_check": "frame 601 (splash) and frame 3501 (main menu with 3D scene) rendered by the RTX 2060 inspected visually: correct; images not published (third-party content)"
+  "visual_check": "frame 601 (splash) and frame 3501 (main menu with 3D scene) rendered by the RTX 2060 inspected visually: correct; images not published (third-party content)",
+  "fps_comparison": {
+    "tag": "MEASURED",
+    "hardware": "RTX 5070 Ti (PCIe 5.0 x16) + RTX 2060 (PCIe 3.0 x1), Ryzen 7 9800X3D, 1920x1080 240 Hz display",
+    "scene": "main menu with the 3D street scene; the save was never loaded",
+    "game_settings_during_runs": "fps limit 'Ilimitado', V-Sync off, quality ALTA (2), full screen; settings.conf restored byte-for-byte afterwards",
+    "method": "60 s per run, fps from vyrgpu_fps.csv (presents per second), mean of samples after 25 s; 'native' = VYR_MODE=native: the game's own D3D12 device on the RTX 5070 Ti, the layer only counts presents",
+    "runs": [
+      {
+        "config": "q2_native",
+        "env": {
+          "VYR_MODE": "native",
+          "VYR_TEARING": "1"
+        },
+        "steady_mean_fps": 239.97,
+        "steady_min_fps": 239.88,
+        "steady_max_fps": 240.04,
+        "frames_per_gpu": null
+      },
+      {
+        "config": "q2_vyr_auto",
+        "env": {
+          "VYR_MODE": "afr",
+          "VYR_TEARING": "1"
+        },
+        "steady_mean_fps": 235.75,
+        "steady_min_fps": 230.52,
+        "steady_max_fps": 240.96,
+        "frames_per_gpu": [
+          13647,
+          33
+        ]
+      },
+      {
+        "config": "q2_vyr_00001",
+        "env": {
+          "VYR_MODE": "afr",
+          "VYR_AFR": "0,0,0,0,1",
+          "VYR_TEARING": "1"
+        },
+        "steady_mean_fps": 238.68,
+        "steady_min_fps": 237.97,
+        "steady_max_fps": 239.5,
+        "frames_per_gpu": [
+          10944,
+          2736
+        ]
+      }
+    ],
+    "gpu_utilisation_nvidia_smi": {
+      "native": {
+        "rtx_5070_ti_pct": 12,
+        "rtx_2060_pct": 0
+      },
+      "vyr_auto": {
+        "rtx_5070_ti_pct": 14,
+        "rtx_2060_pct": 2
+      },
+      "vyr_afr_0_0_0_0_1": {
+        "rtx_5070_ti_pct": 13,
+        "rtx_2060_pct": 52
+      }
+    },
+    "earlier_runs_other_settings": "quality BAJA full screen, windowed ALTA, and both with VYR_TEARING=1: native 239.97-239.99 fps, VyrGPU auto 235.5-236.2 fps, VyrGPU 0,0,0,0,1 238.1-239.5 fps",
+    "why_no_gain": "the game presents with SyncInterval 0 and DXGI_PRESENT_ALLOW_TEARING (flags 0x200) and still stops at exactly 240 fps, the display refresh: the cap is the game's own frame limiter. The RTX 5070 Ti is 12% busy at the cap, so there is no GPU-bound work for a second GPU to take",
+    "gameplay_not_measured": "loading the save with 'Continuar' under -force-d3d12 removed the D3D12 device (present 0x887A0005, reason 0x887A0006 DXGI_ERROR_DEVICE_HUNG, nvlddmkm event 153, Unity 'Unrecoverable D3D12 device error') twice on the RTX 5070 Ti alone: once with the layer in native mode and once with no VyrGPU DLL in the folder. The game's D3D12 path is not stable in gameplay on this system independently of VyrGPU (its default renderer is D3D11), so in-game D3D12 runs were stopped to avoid further GPU resets"
+  }
 }

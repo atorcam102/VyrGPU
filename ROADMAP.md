@@ -47,7 +47,10 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ⏳ Remaining `VYR_STUB` features: raytracing/state objects, work graphs, tiled resources, sampler feedback, pipeline libraries, shader cache sessions
 - ✅ First real engine: a commercial Unity 6 game (D3D12, unmodified) runs on "VyrGPU Virtual Graphics Adapter" (21950 MB); the RTX 2060 renders its frames correctly in AFR (2,322 / 2,321 frames)
 - ✅ D3D11On12 support (app-local `d3d11.dll` forwarder, GPU0) and runtime-internal interface delegation
-- ⏳ GPU-bound gameplay measurement in a real game; D3D11On12 work mirrored to secondary GPUs
+- ✅ Real-game frame-rate comparison (Unity 6 main menu): RTX 5070 Ti alone 239.97 fps, VyrGPU 238.68 fps (AFR 4:1) / 235.75 fps (adaptive), MEASURED; no gain because the game caps at 240 fps with the 5070 Ti 12 % busy; virtualization cost 0.5–1.8 %
+- ✅ `VYR_MODE=native` single-GPU baseline with the same fps logging; `VYR_TEARING=1` benchmark knob
+- ⏳ GPU-bound gameplay measurement in a real D3D12 game (Supermarket Simulator's D3D12 path hangs the GPU in gameplay natively, without VyrGPU); D3D11On12 work mirrored to secondary GPUs
+- ⏳ D3D11 virtualization (most games default to D3D11, which runs on one GPU today)
 - ⏳ Unreal Engine title (Terroro or the UE 5.8 editor) as second engine
 - ⏳ Deferred command stream: record once, replay only on the executing GPU (removes the duplicated CPU recording)
 - ⏳ Inter-frame dependency tracking for AFR (copy resources written in frame N to the other GPU when read later)
