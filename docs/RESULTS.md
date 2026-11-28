@@ -404,12 +404,11 @@ speed-up and none is claimed.
 and runs every submission on all of them. It is a correctness stage: no
 speed-up is expected or claimed.
 
-**Hardware caveat:** the RTX 2060 was not present on the PCIe bus during
-this test. Windows listed it as a phantom device, and `nvidia-smi` showed
-one GPU. The second member was therefore the AMD integrated GPU (test
-option `VYR_VK_INTEGRATED=1`). This is a stricter cross-vendor test, with
-different queue families, memory types and driver, but stage 2 has not
-run with the RTX 2060 yet.
+It was run twice:
+- First, while the RTX 2060 was off the bus after a reboot, with the AMD
+  integrated GPU as second member (test option `VYR_VK_INTEGRATED=1`). This
+  is a cross-vendor test: different queue families, memory types and driver.
+- Then with the RTX 2060 reconnected.
 
 `vk_spin` renders 30 offscreen frames (MEASURED):
 - what it exercises: staging uploads, a persistently mapped coherent
@@ -423,6 +422,15 @@ run with the RTX 2060 yet.
 | AMD integrated GPU alone | `5e8cef9c19e5ad6b` | `dcf4cd78e4214a61` |
 | VyrGPU broadcast, GPU0 (what the application reads) | `b080d4429e10caab` | `5a18f49e3146543f` |
 | VyrGPU broadcast, GPU1 twin readback | `5e8cef9c19e5ad6b` | `dcf4cd78e4214a61` |
+
+**With the RTX 2060 reconnected** (RTX 5070 Ti + RTX 2060, GPUs idle,
+MEASURED):
+- natively, both GPUs render the same 30 frames (run hash
+  `5a18f49e3146543f`);
+- in broadcast, all 32 mapped readbacks are identical between the two GPUs,
+  with 0 differences;
+- `vkcube` ran 600 frames with swapchain twins on the RTX 2060 and exited
+  cleanly.
 
 Each GPU produces, inside the mirror, exactly the frames it produces on its
 own, in all 30 frames. The two vendors' images differ from each other (for

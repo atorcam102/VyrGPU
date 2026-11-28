@@ -63,10 +63,10 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
   - Generated from `vk.xml`: 585 core device commands and 1166 struct translators, with queue family and memory type indices and pNext chains translated.
   - Verified with `vk_spin`: each GPU's frames inside the mirror are identical to its native frames (30 / 30).
   - `vkcube` runs 600 frames with swapchain twins.
-  - Tested with the AMD integrated GPU as second member, because the RTX 2060 was not present on the bus.
+  - Tested with the RTX 2060 (32 / 32 readbacks bit-identical to the RTX 5070 Ti) and, cross-vendor, with the AMD integrated GPU.
 - ⏳ Vulkan stage 3: AFR with cross-GPU present, data replay as in D3D12
 - ⏳ Vulkan: intersect extension property structs (two booleans differ today)
-- ⏳ Vulkan stage 2 with the RTX 2060, and dirty-range tracking for coherent mapped memory (today copied whole before every submission)
+- ⏳ Vulkan: dirty-range tracking for coherent mapped memory (today copied whole before every submission)
 - ⏳ Deferred command stream: record once, replay only on the executing GPU (removes the duplicated CPU recording)
 - ⏳ Inter-frame dependency tracking for AFR: resources *rendered* in frame N on one GPU and read later (uploads and copies are already kept consistent)
 - ⏳ Split-frame / per-pass distribution (non-AFR) using the scheduler's cost model

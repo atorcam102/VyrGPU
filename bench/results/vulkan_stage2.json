@@ -2,7 +2,7 @@
   "component": "app-local vulkan-1.dll shim (layer/vk), stage 2: object mirroring, VYR_MODE=broadcast",
   "date": "2026-11-28",
   "hardware_available": "RTX 5070 Ti 16 GB (display) + AMD Radeon integrated GPU (256 MiB carve-out), NVIDIA driver 621.24, AMD driver 24.30.18, Vulkan SDK 1.4.363",
-  "hardware_note": "The RTX 2060 was not present on the PCIe bus after the 16:25 boot (Windows lists it as a phantom device, nvidia-smi shows one GPU). Stage 2 was therefore verified with the integrated AMD GPU as the second member (VYR_VK_INTEGRATED=1, a test option). This is a cross-vendor test: different queue families, memory types and driver. It was not run with the RTX 2060.",
+  "hardware_note": "First run: the RTX 2060 was not present on the PCIe bus after a reboot, so the AMD integrated GPU was the second member (VYR_VK_INTEGRATED=1, a test option). Second run, after the RTX 2060 was reconnected: RTX 5070 Ti + RTX 2060, the intended configuration.",
   "generated_code": {
     "core_device_commands": 585,
     "mirrored": 289,
@@ -17,15 +17,32 @@
   "vk_spin": {
     "tag": "MEASURED",
     "description": "tests/vk_spin: offscreen textured grid, staging uploads, persistently mapped coherent uniform buffer, push constants, descriptor update template, readback of every frame; 30 frames",
-    "native_rtx_5070_ti": {"last_frame_hash": "b080d4429e10caab", "run_hash": "5a18f49e3146543f"},
-    "native_amd_igpu": {"last_frame_hash": "5e8cef9c19e5ad6b", "run_hash": "dcf4cd78e4214a61"},
+    "native_rtx_5070_ti": {
+      "last_frame_hash": "b080d4429e10caab",
+      "run_hash": "5a18f49e3146543f"
+    },
+    "native_amd_igpu": {
+      "last_frame_hash": "5e8cef9c19e5ad6b",
+      "run_hash": "dcf4cd78e4214a61"
+    },
     "broadcast_through_shim": {
-      "application_result_gpu0": {"last_frame_hash": "b080d4429e10caab", "run_hash": "5a18f49e3146543f"},
-      "mirrored_result_gpu1_from_VYR_VK_VERIFY": {"last_frame_hash": "5e8cef9c19e5ad6b", "run_hash": "dcf4cd78e4214a61"},
+      "application_result_gpu0": {
+        "last_frame_hash": "b080d4429e10caab",
+        "run_hash": "5a18f49e3146543f"
+      },
+      "mirrored_result_gpu1_from_VYR_VK_VERIFY": {
+        "last_frame_hash": "5e8cef9c19e5ad6b",
+        "run_hash": "dcf4cd78e4214a61"
+      },
       "frames_checked": 30
     },
     "conclusion": "each GPU produces, inside the mirror, exactly the frames it produces natively. The two vendors' frames differ from each other (float to UNORM rounding of the clear colour, among others), so cross-vendor images are compared against each GPU's own native output, not against each other",
-    "time_ms": {"native_rtx_5070_ti": 621.8, "native_amd_igpu": 649.8, "broadcast": 3157.9, "note": "broadcast executes everything on both GPUs and copies every mapped coherent allocation before each submission; it is a correctness mode, not a speed-up"}
+    "time_ms": {
+      "native_rtx_5070_ti": 621.8,
+      "native_amd_igpu": 649.8,
+      "broadcast": 3157.9,
+      "note": "broadcast executes everything on both GPUs and copies every mapped coherent allocation before each submission; it is a correctness mode, not a speed-up"
+    }
   },
   "vkcube": {
     "tag": "MEASURED",
@@ -41,5 +58,42 @@
     "pipelines created with VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED are not handled specially",
     "bufferDeviceAddress is reported unsupported in broadcast mode although apiVersion stays 1.4",
     "no AFR yet (stage 3): broadcast is slower than one GPU by design"
-  ]
+  ],
+  "vk_spin_rtx_2060": {
+    "tag": "MEASURED",
+    "members": [
+      "NVIDIA GeForce RTX 5070 Ti",
+      "NVIDIA GeForce RTX 2060"
+    ],
+    "gpus_idle_before": true,
+    "frames": 30,
+    "native_rtx_5070_ti": {
+      "last_frame_hash": "b080d4429e10caab",
+      "run_hash": "5a18f49e3146543f",
+      "time_ms": 639.3
+    },
+    "native_rtx_2060": {
+      "last_frame_hash": "b080d4429e10caab",
+      "run_hash": "5a18f49e3146543f",
+      "time_ms": 636.6
+    },
+    "broadcast_through_shim": {
+      "application_result_gpu0": {
+        "last_frame_hash": "b080d4429e10caab",
+        "run_hash": "5a18f49e3146543f"
+      },
+      "VYR_VK_VERIFY": "32 of 32 mapped readbacks identical between GPU0 and GPU1, 0 differences",
+      "time_ms": 3259.9
+    },
+    "conclusion": "both NVIDIA GPUs render bit-identical frames natively, and the RTX 2060 twin is bit-identical to the RTX 5070 Ti in every mapped readback"
+  },
+  "vkcube_rtx_2060": {
+    "tag": "MEASURED",
+    "frames": 600,
+    "mode": "broadcast, RTX 5070 Ti + RTX 2060",
+    "exit_code": 0,
+    "swapchain_twins": 3,
+    "log_errors": 0
+  },
+  "d3d12_conformance_after_change": "tests/run_layer_bench.py: images identical to native in every configuration: True"
 }
