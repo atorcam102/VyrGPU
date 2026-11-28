@@ -53,10 +53,14 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ⏳ D3D11 virtualization (most games default to D3D11, which runs on one GPU today)
 - ✅ Agility SDK device creation virtualized: `D3D12GetInterface` → `ID3D12SDKConfiguration1::CreateDeviceFactory` → `ID3D12DeviceFactory::CreateDevice` (verified with `dx12_spin --device-factory`)
 - ✅ Native-mode frame counting for engines that create swap chains through `adapter->GetParent()`
-- ⏳ Unreal Engine 5 games: device creation bypasses the app-local `d3d12.dll` (functions resolved by name, most likely from System32), so the game gets a plain GPU0 device. Needs a project decision: intercepting `GetProcAddress`/`LoadLibraryExW` in the application conflicts with AGENTS.md rules 4–5
-- ⏳ Unreal Engine title (Terroro or the UE 5.8 editor) as second engine
+- ✅ Second engine: an Unreal Engine 5 game (Terroro, launched with `-dx12`) runs on "VyrGPU Virtual Graphics Adapter"; the RTX 2060 renders its frames correctly in AFR (menu, 1800 / 600 frames at 60 fps). An earlier note said UE5 bypasses the app-local `d3d12.dll`: wrong, the game starts in D3D11 by default
+- ✅ AFR data consistency: data-only submissions run on every GPU; copies and barriers of mixed lists are replayed on the other GPUs
+- ✅ `vyr_manager`: GPU detection, Steam/Epic scan (engine, graphics APIs, anti-cheat), per-application enable/disable with a file manifest; layer settings from `vyrgpu.ini`
+- ⏳ GPU-bound Unreal scene and gameplay measurement
+- ⏳ `vyr_manager` GUI and installer package; Blender Cycles and AI runtime configuration (multi-GPU natively supported there)
+- ⏳ Vulkan layer (official loader mechanism, no signing needed)
 - ⏳ Deferred command stream: record once, replay only on the executing GPU (removes the duplicated CPU recording)
-- ⏳ Inter-frame dependency tracking for AFR (copy resources written in frame N to the other GPU when read later)
+- ⏳ Inter-frame dependency tracking for AFR: resources *rendered* in frame N on one GPU and read later (uploads and copies are already kept consistent)
 - ⏳ Split-frame / per-pass distribution (non-AFR) using the scheduler's cost model
 - ❌ System-wide enumeration as a WDDM adapter: needs a render-only KMD + UMD and **Microsoft kernel driver signing** (test-signing would disable a Windows security mechanism; not allowed)
 

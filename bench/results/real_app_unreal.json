@@ -1,0 +1,46 @@
+{
+  "application": "Terroro (Unreal Engine 5, Steam build, unmodified)",
+  "date": "2026-11-28",
+  "hardware": "RTX 5070 Ti 16 GB (PCIe 5.0 x16, display) + RTX 2060 6 GB (PCIe 3.0 x1), Ryzen 7 9800X3D, Windows 11",
+  "setup": "copy of the install folder; vyrgpu.dll and the dxgi/d3d12/d3d11 forwarders next to Terroro-Win64-Shipping.exe, installed with vyr_manager; settings from vyrgpu.ini; GPUs idle (0 %) before each run",
+  "scene": "main menu (the game window could not be driven, so gameplay was not tested)",
+  "renderer": {
+    "default": "D3D11: without arguments the executable never calls D3D12CreateDevice; D3D11 work runs on GPU0 only",
+    "with_dx12_argument": "D3D12: launched with -dx12, the engine calls D3D12CreateDevice through the app-local d3d12.dll and gets the VyrGPU virtual device",
+    "correction": "An earlier version of this file (empty by mistake) and of docs/RESULTS.md said device creation bypasses the app-local d3d12.dll. That inference was wrong: the game simply starts in D3D11. No GetProcAddress interception is needed."
+  },
+  "layer_fixes_needed": [
+    "native_adapter_of() ran dynamic_cast on any adapter; Unreal also probes the physical adapters, and RTTI on a foreign COM object crashed (access violation in __RTDynamicCast)",
+    "IDXGIAdapter3::SetVideoMemoryReservation on the virtual adapter sent the whole request to GPU0; Unreal asks for the summed AvailableForReservation, so GPU0 returned E_INVALIDARG and the engine stopped with a fatal error. The request is now split across the GPUs in proportion to their reservable memory",
+    "AFR: lists that mix draws with copies ran only on the frame's GPU, so data uploaded in a GPU0 frame (UI vertex buffers, font atlas) never reached the RTX 2060 and its frames showed no menu. The copies and barriers of such lists are now replayed on the other GPUs"
+  ],
+  "fps_menu_dx12": {
+    "tag": "MEASURED",
+    "run_seconds": 60,
+    "steady_window": "last 40 % of the run",
+    "note": "the menu presents with SyncInterval 1, so the frame rate is capped at 60 by V-Sync; the GPUs are lightly loaded and no gain is possible here",
+    "rtx_5070_ti_alone": {"config": "VYR_MODE=native", "mean_fps": 60.0, "min_fps": 59.97, "max_fps": 60.05, "gpu_util_pct": {"0": 12, "1": 0}},
+    "vyrgpu_adaptive_afr": {"config": "VYR_MODE=afr, VYR_AFR=auto (default)", "mean_fps": 59.82, "min_fps": 56.75, "max_fps": 61.96,
+                            "gpu_util_pct": {"0": 11, "1": 16}, "frames_per_gpu": [3029, 91],
+                            "note": "the adaptive scheduler keeps the RTX 2060 almost idle for this light load (re-probe frames only)"},
+    "vyrgpu_fixed_afr_3_to_1": {"config": "VYR_AFR=0,0,0,1", "run_seconds": 45, "mean_fps": 60.0, "min_fps": 59.96, "max_fps": 60.03,
+                                "gpu_util_pct": {"0": 10, "1": 32}, "frames_per_gpu": [1800, 600],
+                                "replayed_lists": 2414, "replayed_commands": 138058}
+  },
+  "image_check": {
+    "tag": "MEASURED",
+    "method": "VYR_CAPTURE: frame 1203 (rendered by the RTX 2060) and frame 1202 (RTX 5070 Ti) of the same AFR 0,0,0,1 pattern, compared visually; the menu animates, so hashes differ between frames",
+    "before_replay_fix": "RTX 2060 frame showed the animated background only, with no logo, buttons or flags",
+    "after_replay_fix": "RTX 2060 frame shows the full menu (logo, JUGAR, SALIR, language flags, version text), matching the RTX 5070 Ti frame"
+  },
+  "earlier_baseline": {
+    "tag": "MEASURED",
+    "config": "default renderer (D3D11), VYR_MODE=native, 90 s",
+    "mean_fps": 60.0,
+    "gpu0_util_pct": 20
+  },
+  "not_tested": [
+    "gameplay (the menu cannot be left without driving the window)",
+    "a GPU-bound scene: every measured scene is capped at 60 fps"
+  ]
+}

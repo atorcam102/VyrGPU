@@ -319,44 +319,59 @@ In-game D3D12 runs were stopped to avoid more GPU resets. The save files
 were write-protected during the tests and verified byte-identical
 afterwards. A GPU-bound gameplay measurement needs another D3D12 title.
 
-### 4e. Unreal Engine 5 game: not virtualized yet (`real_app_unreal.json`)
+### 4e. Unreal Engine 5 game on the virtual adapter (`real_app_unreal.json`)
 
-Application: **Terroro** (Unreal Engine 5, Steam build, D3D12 by default).
-It runs unmodified from a copy of the install folder with the four layer
-DLLs next to `Terroro-Win64-Shipping.exe`. Only the main menu could be
+Application: **Terroro** (Unreal Engine 5, Steam build, unmodified). It
+runs from a copy of the install folder with the layer installed next to
+`Terroro-Win64-Shipping.exe` by `vyr_manager`. Only the main menu could be
 tested, because the game window could not be driven.
 
-RTX 5070 Ti alone (MEASURED, `VYR_MODE=native`, 90 s runs): **60.0 fps**
-in the menu with the GPU about 20 % busy. The cap stays when V-Sync and
-`t.MaxFPS` are disabled through the user `Engine.ini`, so the game limits
-the menu itself.
+**Correction.** An earlier version of this section said that the engine
+bypasses the app-local `d3d12.dll` and resolves `D3D12CreateDevice` from
+System32. That was an inference, and it was wrong. The game starts in
+**D3D11** by default and never calls `D3D12CreateDevice`. Launched with
+`-dx12`, it calls `D3D12CreateDevice` through the app-local DLL like any
+other application, and gets the VyrGPU virtual device. No interception is
+needed.
 
-Through VyrGPU, the game **is not virtualized**:
-- the game sees the VyrGPU adapter (`CreateDXGIFactory1` goes through the
-  layer);
-- `D3D12CreateDevice` and `D3D12GetInterface` never reach the app-local
-  `d3d12.dll`. The executable imports only the root-signature serializers
-  from `d3d12.dll` and resolves the device functions by name;
-- the runtime receives the virtual adapter, resolves it to GPU0 and returns
-  a plain RTX 5070 Ti device. The RTX 2060 stays at 0 %.
+Three layer bugs stopped the game on the virtual adapter. All three are fixed:
+1. **Crash while probing adapters.** Unreal probes the physical adapters as
+   well. `native_adapter_of()` used `dynamic_cast` on any adapter, and RTTI
+   on a foreign COM object reads its vtable (access violation in
+   `__RTDynamicCast`). The cast now runs only on VyrGPU wrappers.
+2. **Fatal error in `SetVideoMemoryReservation`.** The virtual adapter
+   reports the summed `AvailableForReservation` of both GPUs, and Unreal
+   reserves that amount. The layer sent the whole request to GPU0, which
+   returned `E_INVALIDARG`. The request is now split across the GPUs in
+   proportion to each GPU's reservable memory.
+3. **Missing UI in the RTX 2060's frames.** In AFR, a command list runs
+   only on its frame's GPU. Unreal records uploads (UI vertex buffers, font
+   atlas) in the same lists as its draws. Data uploaded in an RTX 5070 Ti
+   frame therefore never reached the RTX 2060: its frames showed the
+   animated background without the logo, buttons or flags.
+   - Lists that only copy data now run on every GPU.
+   - For lists that mix draws and copies, the other GPUs replay the copies
+     and barriers, never the draws.
+   - Captured frame 1203, rendered by the RTX 2060, now shows the full menu,
+     matching the RTX 5070 Ti's frame 1202.
+   - `dx12_spin`, the five Microsoft samples and the Unity game still give
+     identical or correct images.
 
-The most likely cause is that the engine loads `d3d12.dll` from System32
-explicitly. This is an inference from the observations above and was not
-traced with a debugger. Intercepting it would mean hooking the
-application's `GetProcAddress` or `LoadLibraryExW`, which AGENTS.md
-(rules 4–5) does not allow without a project decision. It is listed as an
-open item in the roadmap.
+Menu frame rate with `-dx12` (MEASURED, 60 s runs, GPUs idle beforehand;
+the menu presents with V-Sync, so 60 fps is the cap):
 
-Two layer changes came out of this test:
-1. **Native mode wraps physical adapters.** Engines create their swap
-   chain through `adapter->GetParent()`. Native frames are now counted
-   in that case too, which made the 60.0 fps baseline possible.
-2. **The Agility SDK device-creation path is virtualized.**
-   `D3D12GetInterface` → `ID3D12SDKConfiguration1::CreateDeviceFactory` →
-   `ID3D12DeviceFactory::CreateDevice` now builds the virtual device, and
-   the physical devices come from the application's own factory.
-   `dx12_spin --device-factory` verifies it: 120 / 120 frames on the two
-   GPUs, images identical to native in every mode.
+| configuration | mean fps | min–max | GPU0 / GPU1 busy | frames GPU0 / GPU1 |
+|---|---|---|---|---|
+| RTX 5070 Ti alone (`VYR_MODE=native`) | 60.00 | 59.97–60.05 | 12 % / 0 % | – |
+| VyrGPU, adaptive AFR (default) | 59.82 | 56.75–61.96 | 11 % / 16 % | 3029 / 91 |
+| VyrGPU, fixed AFR `0,0,0,1` (45 s) | 60.00 | 59.96–60.03 | 10 % / 32 % | 1800 / 600 |
+
+The scene is capped and light, so no gain is possible. With this little
+work, the adaptive scheduler keeps the RTX 2060 almost idle. The fixed
+pattern shows that the RTX 2060 renders a quarter of the frames correctly at
+full rate. With replay enabled, 2414 lists (138058 commands) were replayed.
+
+Still open: gameplay and a GPU-bound Unreal scene.
 
 ### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)
 

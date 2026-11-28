@@ -76,6 +76,34 @@ timestamps (1 frame in 8 after warm-up), shares proportional to throughput,
 error-diffusion pacing, and hill climbing of the secondary share on the
 measured present rate.
 
+Data consistency in AFR: after the first present, a command list normally
+runs only on its frame's GPU. Applications also upload data that later
+frames reuse, sometimes in the same lists as their draws. Two rules keep
+every GPU's copy of that data current:
+- a submission whose lists only move data (copies and barriers, no draw,
+  dispatch, clear or resolve) runs on every GPU;
+- for a list that mixes both, the other GPUs replay its copies and barriers,
+  translated per GPU when the list was recorded, on the same physical queue
+  before the application's next fence signal.
+
+Data that one GPU *renders* and a later frame reads (temporal history) is not
+transferred yet.
+
+Configuration: environment variables, or `vyrgpu.ini` next to the
+executable (section `[vyrgpu]`, same key names; the environment wins).
+
+### Per-application installer (`tools/vyr_manager`)
+`vyr_manager gpus | scan | status | enable | disable`.
+- Scan: finds the GPUs and the Steam and Epic libraries. For each game it
+  picks the main executable and reads the graphics APIs from the PE imports
+  of the executable and its DLLs. It also detects Unreal and Unity, and
+  anti-cheat systems.
+- Enable: copies the layer next to the executable, writes `vyrgpu.ini`, and
+  records every file with its hash in `vyrgpu_manifest.txt`. Disable deletes
+  exactly those files, and only if they are unchanged. Files from other
+  tools are never overwritten or deleted.
+- Applications with anti-cheat are refused, with no override.
+
 See `VIRTUAL_ADAPTER_RESEARCH.md` §3 for the full mechanism and findings.
 
 ## Design rules

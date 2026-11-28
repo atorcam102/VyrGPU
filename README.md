@@ -78,7 +78,7 @@ These figures measure API coverage and criteria, not speed.
 | Transfer-bound compute over the x1 link | — | scheduler keeps it on the 5070 Ti | 0 % (2060 would make it slower) |
 | Real game (Unity 6, unmodified, D3D12) | Renderer: RTX 5070 Ti, 16 GB | **Renderer: "VyrGPU Virtual Graphics Adapter", 21950 MB**; RTX 2060 renders its frames correctly in AFR | runs ✅ |
 | Same game, main menu 3D scene (game caps at 240 fps; 5070 Ti only 12 % busy) | 239.97 fps | 238.68 fps (AFR 4:1), 235.75 fps (adaptive) | **−0.5 % / −1.8 %**: no GPU-bound work to share; virtualization cost only. Gameplay not measurable: the game's D3D12 path hangs the 5070 Ti natively, without VyrGPU |
-| Unreal Engine 5 game (Terroro, menu) | 60.0 fps (game cap, GPU 20 % busy) | **not virtualized**: UE5 resolves `D3D12CreateDevice` itself, bypassing the app-local DLL; the game runs on the 5070 Ti alone | open (see ROADMAP) |
+| Unreal Engine 5 game (Terroro, menu, `-dx12`; V-Sync caps at 60) | 60.00 fps (GPU 12 % busy) | 59.82 fps adaptive; 60.00 fps with AFR 3:1, the RTX 2060 rendering 1 frame in 4 correctly | runs ✅; no GPU-bound work to share |
 | VRAM usable as one logical space | 15.62 GiB physical (13.75 GiB usable fully resident) | 18.50 GiB resident, verified | **+18.4 %** vs physical, **+34.5 %** vs usable |
 
 ## Build
@@ -105,6 +105,7 @@ Outputs: `build/bin/` (tools, `dx12_spin`) and `build/layer_bin/`
 | `vyr_compute` | aggregated compute, 7 strategies, DAG | `compute_aggregation.json` |
 | `vyr_diag` | duplex, queue/engine overlap, power-state ramp | `diag.json` |
 | `vyr_model` | PCIe bottleneck model (measured vs estimated) | `pcie_model.json` |
+| `vyr_manager` | GPU detection, game scan, per-application enable/disable of the layer | `scan --json FILE` |
 | `tools/api_coverage.py` | measured API coverage and feasibility criteria | `api_coverage.json` |
 | `tests/run_layer_bench.py` | runs an unmodified D3D12 app natively and through the layer | `layer_*.json` |
 | `tests/run_ms_samples.py` | runs Microsoft's official samples natively and through the layer | `ms_samples.json` |
@@ -112,12 +113,33 @@ Outputs: `build/bin/` (tools, `dx12_spin`) and `build/layer_bin/`
 
 ## Using the virtual adapter with an application
 
-Copy `vyrgpu.dll`, `dxgi.dll`, `d3d12.dll` and `d3d11.dll` from
-`build/layer_bin/` next to the application's `.exe`. Delete them to undo.
-Nothing else on the system changes. D3D11 and D3D11On12 work that an
-application does on the virtual adapter runs on the primary GPU.
+`vyr_manager` finds the GPUs and the installed games, and turns VyrGPU on or
+off per application:
 
-Environment variables:
+```powershell
+.\build\bin\vyr_manager.exe gpus                 # physical GPUs and the virtual adapter they form
+.\build\bin\vyr_manager.exe scan                 # Steam and Epic games: engine, graphics APIs, anti-cheat, state
+.\build\bin\vyr_manager.exe enable "Game name"   # or a path to the .exe or its folder
+.\build\bin\vyr_manager.exe disable "Game name"
+```
+
+`enable` copies `vyrgpu.dll`, `dxgi.dll`, `d3d12.dll` and `d3d11.dll` next to
+the game's executable. It also writes `vyrgpu.ini` and a manifest of every
+file it wrote. `disable` deletes exactly those files.
+
+The manager never touches files from other tools (ReShade, DXVK, the game
+itself), and it refuses games with anti-cheat. Nothing outside the game's
+folder changes. Manual installation (copying the four DLLs from
+`build/layer_bin/`) still works.
+
+VyrGPU virtualizes Direct3D 12. Many Unity and Unreal games start in D3D11:
+- Unity: add `-force-d3d12` to the launch options;
+- Unreal: add `-dx12` to the launch options.
+
+D3D11 and D3D11On12 work runs on the primary GPU.
+
+Settings come from environment variables or from `vyrgpu.ini` next to the
+executable (`[vyrgpu]` section, same names; the environment wins):
 * `VYR_MODE=afr|broadcast|primary`
 * `VYR_AFR=auto` (default: adaptive frame sharing from measured GPU frame cost) or a fixed pattern such as `0,0,0,0,1`
 * `VYR_HIDE=1` (hide the physical adapters)
