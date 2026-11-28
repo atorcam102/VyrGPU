@@ -26,7 +26,7 @@ target_compile_definitions(vyrgpu PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_options(vyrgpu PRIVATE /MAP)
 set_target_properties(vyrgpu PROPERTIES OUTPUT_NAME vyrgpu)
 
-foreach(fwd dxgi d3d12)
+foreach(fwd dxgi d3d12 d3d11)
   add_library(fwd_${fwd} SHARED fwd_${fwd}.cpp)
   set_target_properties(fwd_${fwd} PROPERTIES OUTPUT_NAME ${fwd}
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/layer_bin

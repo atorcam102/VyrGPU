@@ -110,6 +110,15 @@ Files: `layer/` (`vyrgpu.dll` + forwarders `dxgi.dll`, `d3d12.dll`).
    delay-load to an already-loaded module with the same name, so the layer
    loads the app-local forwarders before the real System32 DLLs.
 
+7. **Engines also talk to D3D11 and D3D11On12.**
+   - Unity creates a D3D11On12 device on its D3D12 device. The D3D11 runtime
+     queries the adapter for private interfaces.
+   - The layer answers those private queries with the GPU0 physical object,
+     but only for runtime callers.
+   - A `d3d11.dll` forwarder builds D3D11On12 on GPU0. That keeps
+     virtualization strict for the application while staying compatible
+     with the runtime.
+
 ### Proven results (see RESULTS.md)
 
 * An unmodified D3D12 program that knows nothing about VyrGPU (`dx12_spin`,

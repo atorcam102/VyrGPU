@@ -9,290 +9,8 @@
   {
     "alive_after_run": true,
     "exit_code": 0,
-    "wall_s": 4.11,
-    "sample": "HelloTriangle",
-    "config": "vyr_primary",
-    "vyrgpu_stats": {
-      "mode": "primary",
-      "afr_auto": true,
-      "afr_pattern": [
-        0,
-        1
-      ],
-      "frames": 727,
-      "gpus": [
-        {
-          "index": 0,
-          "name": "NVIDIA GeForce RTX 5070 Ti",
-          "frames_rendered": 727,
-          "command_lists_executed": 727
-        },
-        {
-          "index": 1,
-          "name": "NVIDIA GeForce RTX 2060",
-          "frames_rendered": 0,
-          "command_lists_executed": 0
-        }
-      ],
-      "cross_adapter_composites": 0,
-      "upload_sync_bytes": 84,
-      "capture": {
-        "frame": 101,
-        "rendered_by_gpu": 0,
-        "image_hash": "7cf03d13f76f021c"
-      }
-    },
-    "log_tail": [
-      "[10:22:10.961] [VyrGPU] D3D12CreateDevice on VyrGPU Virtual Graphics Adapter (create)",
-      "[10:22:11.084] [VyrGPU] VDevice created over 2 physical devices (mode=primary, interfaces up to ID3D12Device14)",
-      "[10:22:11.175] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:22:11.179] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:22:11.614] [VyrGPU] captured presented frame 101 rendered by GPU0: hash 7cf03d13f76f021c (format 28, 1280x720)",
-      "[10:22:14.234] [VyrGPU] VDevice destroyed after 727 frames"
-    ]
-  },
-  {
-    "alive_after_run": true,
-    "exit_code": 0,
     "wall_s": 4.1,
     "sample": "HelloTriangle",
-    "config": "vyr_afr_01",
-    "vyrgpu_stats": {
-      "mode": "afr",
-      "afr_auto": false,
-      "afr_pattern": [
-        0,
-        1
-      ],
-      "frames": 724,
-      "gpus": [
-        {
-          "index": 0,
-          "name": "NVIDIA GeForce RTX 5070 Ti",
-          "frames_rendered": 362,
-          "command_lists_executed": 362
-        },
-        {
-          "index": 1,
-          "name": "NVIDIA GeForce RTX 2060",
-          "frames_rendered": 362,
-          "command_lists_executed": 363
-        }
-      ],
-      "cross_adapter_composites": 362,
-      "upload_sync_bytes": 84,
-      "capture": {
-        "frame": 101,
-        "rendered_by_gpu": 1,
-        "image_hash": "7cf03d13f76f021c"
-      }
-    },
-    "log_tail": [
-      "[10:22:15.234] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
-      "[10:22:15.314] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:22:15.317] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:22:15.333] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
-      "[10:22:15.754] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 7cf03d13f76f021c (format 28, 1280x720)",
-      "[10:22:18.365] [VyrGPU] VDevice destroyed after 724 frames"
-    ]
-  },
-  {
-    "alive_after_run": true,
-    "exit_code": 0,
-    "wall_s": 4.1,
-    "sample": "HelloTriangle",
-    "config": "vyr_afr_1",
-    "vyrgpu_stats": {
-      "mode": "afr",
-      "afr_auto": false,
-      "afr_pattern": [
-        1
-      ],
-      "frames": 630,
-      "gpus": [
-        {
-          "index": 0,
-          "name": "NVIDIA GeForce RTX 5070 Ti",
-          "frames_rendered": 1,
-          "command_lists_executed": 1
-        },
-        {
-          "index": 1,
-          "name": "NVIDIA GeForce RTX 2060",
-          "frames_rendered": 629,
-          "command_lists_executed": 630
-        }
-      ],
-      "cross_adapter_composites": 629,
-      "upload_sync_bytes": 84,
-      "capture": {
-        "frame": 101,
-        "rendered_by_gpu": 1,
-        "image_hash": "7cf03d13f76f021c"
-      }
-    },
-    "log_tail": [
-      "[10:22:19.285] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
-      "[10:22:19.364] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:22:19.364] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:22:19.382] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
-      "[10:22:19.885] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 7cf03d13f76f021c (format 28, 1280x720)",
-      "[10:22:22.501] [VyrGPU] VDevice destroyed after 630 frames"
-    ]
-  },
-  {
-    "alive_after_run": true,
-    "exit_code": 0,
-    "wall_s": 4.07,
-    "sample": "HelloFrameBuffering",
-    "config": "native"
-  },
-  {
-    "alive_after_run": true,
-    "exit_code": 0,
-    "wall_s": 4.1,
-    "sample": "HelloFrameBuffering",
-    "config": "vyr_primary",
-    "vyrgpu_stats": {
-      "mode": "primary",
-      "afr_auto": true,
-      "afr_pattern": [
-        0,
-        1
-      ],
-      "frames": 725,
-      "gpus": [
-        {
-          "index": 0,
-          "name": "NVIDIA GeForce RTX 5070 Ti",
-          "frames_rendered": 725,
-          "command_lists_executed": 725
-        },
-        {
-          "index": 1,
-          "name": "NVIDIA GeForce RTX 2060",
-          "frames_rendered": 0,
-          "command_lists_executed": 0
-        }
-      ],
-      "cross_adapter_composites": 0,
-      "upload_sync_bytes": 84,
-      "capture": {
-        "frame": 101,
-        "rendered_by_gpu": 0,
-        "image_hash": "7cf03d13f76f021c"
-      }
-    },
-    "log_tail": [
-      "[10:22:28.182] [VyrGPU] D3D12CreateDevice on VyrGPU Virtual Graphics Adapter (create)",
-      "[10:22:28.331] [VyrGPU] VDevice created over 2 physical devices (mode=primary, interfaces up to ID3D12Device14)",
-      "[10:22:28.408] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:22:28.416] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:22:28.847] [VyrGPU] captured presented frame 101 rendered by GPU0: hash 7cf03d13f76f021c (format 28, 1280x720)",
-      "[10:22:31.449] [VyrGPU] VDevice destroyed after 725 frames"
-    ]
-  },
-  {
-    "alive_after_run": true,
-    "exit_code": 0,
-    "wall_s": 4.11,
-    "sample": "HelloFrameBuffering",
-    "config": "vyr_afr_01",
-    "vyrgpu_stats": {
-      "mode": "afr",
-      "afr_auto": false,
-      "afr_pattern": [
-        0,
-        1
-      ],
-      "frames": 682,
-      "gpus": [
-        {
-          "index": 0,
-          "name": "NVIDIA GeForce RTX 5070 Ti",
-          "frames_rendered": 341,
-          "command_lists_executed": 341
-        },
-        {
-          "index": 1,
-          "name": "NVIDIA GeForce RTX 2060",
-          "frames_rendered": 341,
-          "command_lists_executed": 342
-        }
-      ],
-      "cross_adapter_composites": 341,
-      "upload_sync_bytes": 84,
-      "capture": {
-        "frame": 101,
-        "rendered_by_gpu": 1,
-        "image_hash": "7cf03d13f76f021c"
-      }
-    },
-    "log_tail": [
-      "[10:22:32.666] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
-      "[10:22:32.750] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:22:32.754] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:22:32.755] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
-      "[10:22:33.182] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 7cf03d13f76f021c (format 28, 1280x720)",
-      "[10:22:35.615] [VyrGPU] VDevice destroyed after 682 frames"
-    ]
-  },
-  {
-    "alive_after_run": true,
-    "exit_code": 0,
-    "wall_s": 4.1,
-    "sample": "HelloFrameBuffering",
-    "config": "vyr_afr_1",
-    "vyrgpu_stats": {
-      "mode": "afr",
-      "afr_auto": false,
-      "afr_pattern": [
-        1
-      ],
-      "frames": 663,
-      "gpus": [
-        {
-          "index": 0,
-          "name": "NVIDIA GeForce RTX 5070 Ti",
-          "frames_rendered": 1,
-          "command_lists_executed": 1
-        },
-        {
-          "index": 1,
-          "name": "NVIDIA GeForce RTX 2060",
-          "frames_rendered": 662,
-          "command_lists_executed": 663
-        }
-      ],
-      "cross_adapter_composites": 662,
-      "upload_sync_bytes": 84,
-      "capture": {
-        "frame": 101,
-        "rendered_by_gpu": 1,
-        "image_hash": "7cf03d13f76f021c"
-      }
-    },
-    "log_tail": [
-      "[10:22:36.564] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
-      "[10:22:36.640] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:22:36.682] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:22:36.712] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
-      "[10:22:37.180] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 7cf03d13f76f021c (format 28, 1280x720)",
-      "[10:22:39.776] [VyrGPU] VDevice destroyed after 663 frames"
-    ]
-  },
-  {
-    "alive_after_run": true,
-    "exit_code": 0,
-    "wall_s": 4.07,
-    "sample": "HelloConstBuffers",
-    "config": "native"
-  },
-  {
-    "alive_after_run": true,
-    "exit_code": 0,
-    "wall_s": 4.12,
-    "sample": "HelloConstBuffers",
     "config": "vyr_primary",
     "vyrgpu_stats": {
       "mode": "primary",
@@ -317,27 +35,168 @@
         }
       ],
       "cross_adapter_composites": 0,
-      "upload_sync_bytes": 179284,
+      "upload_sync_bytes": 84,
       "capture": {
         "frame": 101,
         "rendered_by_gpu": 0,
-        "image_hash": "3303446397eca34c"
+        "image_hash": "7cf03d13f76f021c"
       }
     },
     "log_tail": [
-      "[10:22:45.549] [VyrGPU] D3D12CreateDevice on VyrGPU Virtual Graphics Adapter (create)",
-      "[10:22:45.697] [VyrGPU] VDevice created over 2 physical devices (mode=primary, interfaces up to ID3D12Device14)",
-      "[10:22:45.780] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:22:45.784] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:22:46.215] [VyrGPU] captured presented frame 101 rendered by GPU0: hash 3303446397eca34c (format 28, 1280x720)",
-      "[10:22:48.730] [VyrGPU] VDevice destroyed after 700 frames"
+      "[10:55:16.211] [VyrGPU] D3D12CreateDevice on VyrGPU Virtual Graphics Adapter (create)",
+      "[10:55:16.345] [VyrGPU] VDevice created over 2 physical devices (mode=primary, interfaces up to ID3D12Device14)",
+      "[10:55:16.428] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:55:16.428] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:55:16.877] [VyrGPU] captured presented frame 101 rendered by GPU0: hash 7cf03d13f76f021c (format 28, 1280x720)",
+      "[10:55:19.378] [VyrGPU] VDevice destroyed after 700 frames"
     ]
   },
   {
     "alive_after_run": true,
     "exit_code": 0,
-    "wall_s": 4.12,
-    "sample": "HelloConstBuffers",
+    "wall_s": 4.11,
+    "sample": "HelloTriangle",
+    "config": "vyr_afr_01",
+    "vyrgpu_stats": {
+      "mode": "afr",
+      "afr_auto": false,
+      "afr_pattern": [
+        0,
+        1
+      ],
+      "frames": 732,
+      "gpus": [
+        {
+          "index": 0,
+          "name": "NVIDIA GeForce RTX 5070 Ti",
+          "frames_rendered": 366,
+          "command_lists_executed": 366
+        },
+        {
+          "index": 1,
+          "name": "NVIDIA GeForce RTX 2060",
+          "frames_rendered": 366,
+          "command_lists_executed": 367
+        }
+      ],
+      "cross_adapter_composites": 366,
+      "upload_sync_bytes": 84,
+      "capture": {
+        "frame": 101,
+        "rendered_by_gpu": 1,
+        "image_hash": "7cf03d13f76f021c"
+      }
+    },
+    "log_tail": [
+      "[10:55:20.350] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
+      "[10:55:20.429] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:55:20.433] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:55:20.450] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
+      "[10:55:20.880] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 7cf03d13f76f021c (format 28, 1280x720)",
+      "[10:55:23.516] [VyrGPU] VDevice destroyed after 732 frames"
+    ]
+  },
+  {
+    "alive_after_run": true,
+    "exit_code": 0,
+    "wall_s": 4.11,
+    "sample": "HelloTriangle",
+    "config": "vyr_afr_1",
+    "vyrgpu_stats": {
+      "mode": "afr",
+      "afr_auto": false,
+      "afr_pattern": [
+        1
+      ],
+      "frames": 618,
+      "gpus": [
+        {
+          "index": 0,
+          "name": "NVIDIA GeForce RTX 5070 Ti",
+          "frames_rendered": 1,
+          "command_lists_executed": 1
+        },
+        {
+          "index": 1,
+          "name": "NVIDIA GeForce RTX 2060",
+          "frames_rendered": 617,
+          "command_lists_executed": 618
+        }
+      ],
+      "cross_adapter_composites": 617,
+      "upload_sync_bytes": 84,
+      "capture": {
+        "frame": 101,
+        "rendered_by_gpu": 1,
+        "image_hash": "7cf03d13f76f021c"
+      }
+    },
+    "log_tail": [
+      "[10:55:24.517] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
+      "[10:55:24.609] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:55:24.612] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:55:24.628] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
+      "[10:55:25.132] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 7cf03d13f76f021c (format 28, 1280x720)",
+      "[10:55:27.683] [VyrGPU] VDevice destroyed after 618 frames"
+    ]
+  },
+  {
+    "alive_after_run": true,
+    "exit_code": 0,
+    "wall_s": 4.07,
+    "sample": "HelloFrameBuffering",
+    "config": "native"
+  },
+  {
+    "alive_after_run": true,
+    "exit_code": 0,
+    "wall_s": 4.11,
+    "sample": "HelloFrameBuffering",
+    "config": "vyr_primary",
+    "vyrgpu_stats": {
+      "mode": "primary",
+      "afr_auto": true,
+      "afr_pattern": [
+        0,
+        1
+      ],
+      "frames": 721,
+      "gpus": [
+        {
+          "index": 0,
+          "name": "NVIDIA GeForce RTX 5070 Ti",
+          "frames_rendered": 721,
+          "command_lists_executed": 721
+        },
+        {
+          "index": 1,
+          "name": "NVIDIA GeForce RTX 2060",
+          "frames_rendered": 0,
+          "command_lists_executed": 0
+        }
+      ],
+      "cross_adapter_composites": 0,
+      "upload_sync_bytes": 84,
+      "capture": {
+        "frame": 101,
+        "rendered_by_gpu": 0,
+        "image_hash": "7cf03d13f76f021c"
+      }
+    },
+    "log_tail": [
+      "[10:55:34.081] [VyrGPU] D3D12CreateDevice on VyrGPU Virtual Graphics Adapter (create)",
+      "[10:55:34.216] [VyrGPU] VDevice created over 2 physical devices (mode=primary, interfaces up to ID3D12Device14)",
+      "[10:55:34.292] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:55:34.292] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:55:34.755] [VyrGPU] captured presented frame 101 rendered by GPU0: hash 7cf03d13f76f021c (format 28, 1280x720)",
+      "[10:55:37.349] [VyrGPU] VDevice destroyed after 721 frames"
+    ]
+  },
+  {
+    "alive_after_run": true,
+    "exit_code": 0,
+    "wall_s": 4.11,
+    "sample": "HelloFrameBuffering",
     "config": "vyr_afr_01",
     "vyrgpu_stats": {
       "mode": "afr",
@@ -362,27 +221,27 @@
         }
       ],
       "cross_adapter_composites": 364,
-      "upload_sync_bytes": 186708,
+      "upload_sync_bytes": 84,
       "capture": {
         "frame": 101,
         "rendered_by_gpu": 1,
-        "image_hash": "3303446397eca34c"
+        "image_hash": "7cf03d13f76f021c"
       }
     },
     "log_tail": [
-      "[10:22:49.715] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
-      "[10:22:49.791] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:22:49.791] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:22:49.815] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
-      "[10:22:50.252] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 3303446397eca34c (format 28, 1280x720)",
-      "[10:22:52.881] [VyrGPU] VDevice destroyed after 729 frames"
+      "[10:55:38.337] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
+      "[10:55:38.418] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:55:38.421] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:55:38.437] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
+      "[10:55:38.876] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 7cf03d13f76f021c (format 28, 1280x720)",
+      "[10:55:41.501] [VyrGPU] VDevice destroyed after 729 frames"
     ]
   },
   {
     "alive_after_run": true,
     "exit_code": 0,
-    "wall_s": 4.13,
-    "sample": "HelloConstBuffers",
+    "wall_s": 4.11,
+    "sample": "HelloFrameBuffering",
     "config": "vyr_afr_1",
     "vyrgpu_stats": {
       "mode": "afr",
@@ -390,7 +249,7 @@
       "afr_pattern": [
         1
       ],
-      "frames": 603,
+      "frames": 664,
       "gpus": [
         {
           "index": 0,
@@ -401,12 +260,109 @@
         {
           "index": 1,
           "name": "NVIDIA GeForce RTX 2060",
-          "frames_rendered": 602,
-          "command_lists_executed": 603
+          "frames_rendered": 663,
+          "command_lists_executed": 664
         }
       ],
-      "cross_adapter_composites": 602,
-      "upload_sync_bytes": 154452,
+      "cross_adapter_composites": 663,
+      "upload_sync_bytes": 84,
+      "capture": {
+        "frame": 101,
+        "rendered_by_gpu": 1,
+        "image_hash": "7cf03d13f76f021c"
+      }
+    },
+    "log_tail": [
+      "[10:55:42.516] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
+      "[10:55:42.598] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:55:42.598] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:55:42.616] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
+      "[10:55:43.083] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 7cf03d13f76f021c (format 28, 1280x720)",
+      "[10:55:45.698] [VyrGPU] VDevice destroyed after 664 frames"
+    ]
+  },
+  {
+    "alive_after_run": true,
+    "exit_code": 0,
+    "wall_s": 4.04,
+    "sample": "HelloConstBuffers",
+    "config": "native"
+  },
+  {
+    "alive_after_run": true,
+    "exit_code": 0,
+    "wall_s": 4.1,
+    "sample": "HelloConstBuffers",
+    "config": "vyr_primary",
+    "vyrgpu_stats": {
+      "mode": "primary",
+      "afr_auto": true,
+      "afr_pattern": [
+        0,
+        1
+      ],
+      "frames": 720,
+      "gpus": [
+        {
+          "index": 0,
+          "name": "NVIDIA GeForce RTX 5070 Ti",
+          "frames_rendered": 720,
+          "command_lists_executed": 720
+        },
+        {
+          "index": 1,
+          "name": "NVIDIA GeForce RTX 2060",
+          "frames_rendered": 0,
+          "command_lists_executed": 0
+        }
+      ],
+      "cross_adapter_composites": 0,
+      "upload_sync_bytes": 184404,
+      "capture": {
+        "frame": 101,
+        "rendered_by_gpu": 0,
+        "image_hash": "3303446397eca34c"
+      }
+    },
+    "log_tail": [
+      "[10:55:51.731] [VyrGPU] D3D12CreateDevice on VyrGPU Virtual Graphics Adapter (create)",
+      "[10:55:51.878] [VyrGPU] VDevice created over 2 physical devices (mode=primary, interfaces up to ID3D12Device14)",
+      "[10:55:51.963] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:55:51.974] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:55:52.424] [VyrGPU] captured presented frame 101 rendered by GPU0: hash 3303446397eca34c (format 28, 1280x720)",
+      "[10:55:55.016] [VyrGPU] VDevice destroyed after 720 frames"
+    ]
+  },
+  {
+    "alive_after_run": true,
+    "exit_code": 0,
+    "wall_s": 4.1,
+    "sample": "HelloConstBuffers",
+    "config": "vyr_afr_01",
+    "vyrgpu_stats": {
+      "mode": "afr",
+      "afr_auto": false,
+      "afr_pattern": [
+        0,
+        1
+      ],
+      "frames": 717,
+      "gpus": [
+        {
+          "index": 0,
+          "name": "NVIDIA GeForce RTX 5070 Ti",
+          "frames_rendered": 359,
+          "command_lists_executed": 359
+        },
+        {
+          "index": 1,
+          "name": "NVIDIA GeForce RTX 2060",
+          "frames_rendered": 358,
+          "command_lists_executed": 359
+        }
+      ],
+      "cross_adapter_composites": 358,
+      "upload_sync_bytes": 183636,
       "capture": {
         "frame": 101,
         "rendered_by_gpu": 1,
@@ -414,25 +370,69 @@
       }
     },
     "log_tail": [
-      "[10:22:53.921] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
-      "[10:22:53.998] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:22:54.013] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:22:54.039] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
-      "[10:22:54.541] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 3303446397eca34c (format 28, 1280x720)",
-      "[10:22:57.019] [VyrGPU] VDevice destroyed after 603 frames"
+      "[10:55:56.035] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
+      "[10:55:56.127] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:55:56.129] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:55:56.149] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
+      "[10:55:56.587] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 3303446397eca34c (format 28, 1280x720)",
+      "[10:55:59.173] [VyrGPU] VDevice destroyed after 717 frames"
     ]
   },
   {
     "alive_after_run": true,
     "exit_code": 0,
-    "wall_s": 4.04,
+    "wall_s": 4.1,
+    "sample": "HelloConstBuffers",
+    "config": "vyr_afr_1",
+    "vyrgpu_stats": {
+      "mode": "afr",
+      "afr_auto": false,
+      "afr_pattern": [
+        1
+      ],
+      "frames": 626,
+      "gpus": [
+        {
+          "index": 0,
+          "name": "NVIDIA GeForce RTX 5070 Ti",
+          "frames_rendered": 1,
+          "command_lists_executed": 1
+        },
+        {
+          "index": 1,
+          "name": "NVIDIA GeForce RTX 2060",
+          "frames_rendered": 625,
+          "command_lists_executed": 626
+        }
+      ],
+      "cross_adapter_composites": 625,
+      "upload_sync_bytes": 160340,
+      "capture": {
+        "frame": 101,
+        "rendered_by_gpu": 1,
+        "image_hash": "3303446397eca34c"
+      }
+    },
+    "log_tail": [
+      "[10:56:00.116] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
+      "[10:56:00.216] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:56:00.216] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:56:00.245] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
+      "[10:56:00.754] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 3303446397eca34c (format 28, 1280x720)",
+      "[10:56:03.330] [VyrGPU] VDevice destroyed after 626 frames"
+    ]
+  },
+  {
+    "alive_after_run": true,
+    "exit_code": 0,
+    "wall_s": 4.06,
     "sample": "HelloTexture",
     "config": "native"
   },
   {
     "alive_after_run": true,
     "exit_code": 0,
-    "wall_s": 4.12,
+    "wall_s": 4.1,
     "sample": "HelloTexture",
     "config": "vyr_primary",
     "vyrgpu_stats": {
@@ -466,18 +466,18 @@
       }
     },
     "log_tail": [
-      "[10:23:03.023] [VyrGPU] D3D12CreateDevice on VyrGPU Virtual Graphics Adapter (create)",
-      "[10:23:03.149] [VyrGPU] VDevice created over 2 physical devices (mode=primary, interfaces up to ID3D12Device14)",
-      "[10:23:03.265] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:23:03.282] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:23:03.715] [VyrGPU] captured presented frame 101 rendered by GPU0: hash fc1d2149b6df8c00 (format 28, 1280x720)",
-      "[10:23:06.291] [VyrGPU] VDevice destroyed after 718 frames"
+      "[10:56:09.247] [VyrGPU] D3D12CreateDevice on VyrGPU Virtual Graphics Adapter (create)",
+      "[10:56:09.388] [VyrGPU] VDevice created over 2 physical devices (mode=primary, interfaces up to ID3D12Device14)",
+      "[10:56:09.482] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:56:09.484] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:56:09.947] [VyrGPU] captured presented frame 101 rendered by GPU0: hash fc1d2149b6df8c00 (format 28, 1280x720)",
+      "[10:56:12.532] [VyrGPU] VDevice destroyed after 718 frames"
     ]
   },
   {
     "alive_after_run": true,
     "exit_code": 0,
-    "wall_s": 4.11,
+    "wall_s": 4.1,
     "sample": "HelloTexture",
     "config": "vyr_afr_01",
     "vyrgpu_stats": {
@@ -487,22 +487,22 @@
         0,
         1
       ],
-      "frames": 708,
+      "frames": 718,
       "gpus": [
         {
           "index": 0,
           "name": "NVIDIA GeForce RTX 5070 Ti",
-          "frames_rendered": 354,
-          "command_lists_executed": 355
+          "frames_rendered": 359,
+          "command_lists_executed": 360
         },
         {
           "index": 1,
           "name": "NVIDIA GeForce RTX 2060",
-          "frames_rendered": 354,
-          "command_lists_executed": 356
+          "frames_rendered": 359,
+          "command_lists_executed": 361
         }
       ],
-      "cross_adapter_composites": 354,
+      "cross_adapter_composites": 359,
       "upload_sync_bytes": 262204,
       "capture": {
         "frame": 101,
@@ -511,18 +511,18 @@
       }
     },
     "log_tail": [
-      "[10:23:07.283] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
-      "[10:23:07.373] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:23:07.448] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:23:07.480] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
-      "[10:23:07.905] [VyrGPU] captured presented frame 101 rendered by GPU1: hash fc1d2149b6df8c00 (format 28, 1280x720)",
-      "[10:23:10.448] [VyrGPU] VDevice destroyed after 708 frames"
+      "[10:56:13.515] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
+      "[10:56:13.609] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:56:13.612] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:56:13.630] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
+      "[10:56:14.087] [VyrGPU] captured presented frame 101 rendered by GPU1: hash fc1d2149b6df8c00 (format 28, 1280x720)",
+      "[10:56:16.682] [VyrGPU] VDevice destroyed after 718 frames"
     ]
   },
   {
     "alive_after_run": true,
     "exit_code": 0,
-    "wall_s": 4.09,
+    "wall_s": 4.1,
     "sample": "HelloTexture",
     "config": "vyr_afr_1",
     "vyrgpu_stats": {
@@ -531,7 +531,7 @@
       "afr_pattern": [
         1
       ],
-      "frames": 610,
+      "frames": 618,
       "gpus": [
         {
           "index": 0,
@@ -542,11 +542,11 @@
         {
           "index": 1,
           "name": "NVIDIA GeForce RTX 2060",
-          "frames_rendered": 609,
-          "command_lists_executed": 611
+          "frames_rendered": 617,
+          "command_lists_executed": 619
         }
       ],
-      "cross_adapter_composites": 609,
+      "cross_adapter_composites": 617,
       "upload_sync_bytes": 262204,
       "capture": {
         "frame": 101,
@@ -555,25 +555,25 @@
       }
     },
     "log_tail": [
-      "[10:23:11.458] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
-      "[10:23:11.548] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:23:11.563] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:23:11.585] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
-      "[10:23:12.081] [VyrGPU] captured presented frame 101 rendered by GPU1: hash fc1d2149b6df8c00 (format 28, 1280x720)",
-      "[10:23:14.609] [VyrGPU] VDevice destroyed after 610 frames"
+      "[10:56:17.665] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
+      "[10:56:17.747] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:56:17.751] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:56:17.775] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
+      "[10:56:18.288] [VyrGPU] captured presented frame 101 rendered by GPU1: hash fc1d2149b6df8c00 (format 28, 1280x720)",
+      "[10:56:20.834] [VyrGPU] VDevice destroyed after 618 frames"
     ]
   },
   {
     "alive_after_run": true,
     "exit_code": 0,
-    "wall_s": 4.08,
+    "wall_s": 4.06,
     "sample": "HelloBundles",
     "config": "native"
   },
   {
     "alive_after_run": true,
     "exit_code": 0,
-    "wall_s": 4.11,
+    "wall_s": 4.1,
     "sample": "HelloBundles",
     "config": "vyr_primary",
     "vyrgpu_stats": {
@@ -583,13 +583,13 @@
         0,
         1
       ],
-      "frames": 706,
+      "frames": 662,
       "gpus": [
         {
           "index": 0,
           "name": "NVIDIA GeForce RTX 5070 Ti",
-          "frames_rendered": 706,
-          "command_lists_executed": 706
+          "frames_rendered": 662,
+          "command_lists_executed": 662
         },
         {
           "index": 1,
@@ -607,12 +607,12 @@
       }
     },
     "log_tail": [
-      "[10:23:20.768] [VyrGPU] D3D12CreateDevice on VyrGPU Virtual Graphics Adapter (create)",
-      "[10:23:20.907] [VyrGPU] VDevice created over 2 physical devices (mode=primary, interfaces up to ID3D12Device14)",
-      "[10:23:21.006] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:23:21.026] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:23:21.463] [VyrGPU] captured presented frame 101 rendered by GPU0: hash 7cf03d13f76f021c (format 28, 1280x720)",
-      "[10:23:23.997] [VyrGPU] VDevice destroyed after 706 frames"
+      "[10:56:26.964] [VyrGPU] D3D12CreateDevice on VyrGPU Virtual Graphics Adapter (create)",
+      "[10:56:27.103] [VyrGPU] VDevice created over 2 physical devices (mode=primary, interfaces up to ID3D12Device14)",
+      "[10:56:27.198] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:56:27.231] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:56:27.682] [VyrGPU] captured presented frame 101 rendered by GPU0: hash 7cf03d13f76f021c (format 28, 1280x720)",
+      "[10:56:30.042] [VyrGPU] VDevice destroyed after 662 frames"
     ]
   },
   {
@@ -628,22 +628,22 @@
         0,
         1
       ],
-      "frames": 703,
+      "frames": 683,
       "gpus": [
         {
           "index": 0,
           "name": "NVIDIA GeForce RTX 5070 Ti",
-          "frames_rendered": 352,
-          "command_lists_executed": 352
+          "frames_rendered": 342,
+          "command_lists_executed": 342
         },
         {
           "index": 1,
           "name": "NVIDIA GeForce RTX 2060",
-          "frames_rendered": 351,
-          "command_lists_executed": 352
+          "frames_rendered": 341,
+          "command_lists_executed": 342
         }
       ],
-      "cross_adapter_composites": 351,
+      "cross_adapter_composites": 341,
       "upload_sync_bytes": 84,
       "capture": {
         "frame": 101,
@@ -652,18 +652,18 @@
       }
     },
     "log_tail": [
-      "[10:23:25.033] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
-      "[10:23:25.129] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:23:25.173] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:23:25.194] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
-      "[10:23:25.616] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 7cf03d13f76f021c (format 28, 1280x720)",
-      "[10:23:28.139] [VyrGPU] VDevice destroyed after 703 frames"
+      "[10:56:31.217] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
+      "[10:56:31.310] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:56:31.314] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:56:31.330] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
+      "[10:56:31.768] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 7cf03d13f76f021c (format 28, 1280x720)",
+      "[10:56:34.204] [VyrGPU] VDevice destroyed after 683 frames"
     ]
   },
   {
     "alive_after_run": true,
     "exit_code": 0,
-    "wall_s": 4.09,
+    "wall_s": 4.12,
     "sample": "HelloBundles",
     "config": "vyr_afr_1",
     "vyrgpu_stats": {
@@ -672,7 +672,7 @@
       "afr_pattern": [
         1
       ],
-      "frames": 618,
+      "frames": 616,
       "gpus": [
         {
           "index": 0,
@@ -683,11 +683,11 @@
         {
           "index": 1,
           "name": "NVIDIA GeForce RTX 2060",
-          "frames_rendered": 617,
-          "command_lists_executed": 618
+          "frames_rendered": 615,
+          "command_lists_executed": 616
         }
       ],
-      "cross_adapter_composites": 617,
+      "cross_adapter_composites": 615,
       "upload_sync_bytes": 84,
       "capture": {
         "frame": 101,
@@ -696,12 +696,12 @@
       }
     },
     "log_tail": [
-      "[10:23:29.137] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
-      "[10:23:29.224] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
-      "[10:23:29.229] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
-      "[10:23:29.249] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
-      "[10:23:29.753] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 7cf03d13f76f021c (format 28, 1280x720)",
-      "[10:23:32.325] [VyrGPU] VDevice destroyed after 618 frames"
+      "[10:56:35.148] [VyrGPU] VDevice created over 2 physical devices (mode=afr, interfaces up to ID3D12Device14)",
+      "[10:56:35.252] [VyrGPU] presentation enabled: dedicated GPU0 present queue created (parallel AFR)",
+      "[10:56:35.253] [VyrGPU] swap chain created: 1280x720, 2 buffers, format 28",
+      "[10:56:35.279] [VyrGPU] cross-adapter composite link GPU1 -> GPU0 ready (3686400 bytes per frame)",
+      "[10:56:35.792] [VyrGPU] captured presented frame 101 rendered by GPU1: hash 7cf03d13f76f021c (format 28, 1280x720)",
+      "[10:56:38.360] [VyrGPU] VDevice destroyed after 616 frames"
     ]
   }
 ]

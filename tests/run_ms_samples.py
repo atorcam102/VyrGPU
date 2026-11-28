@@ -85,7 +85,7 @@ def main():
             shutil.rmtree(d, ignore_errors=True)
             shutil.copytree(src, d)
             if env is not None:
-                for dll in ("vyrgpu.dll", "dxgi.dll", "d3d12.dll"):
+                for dll in ("vyrgpu.dll", "dxgi.dll", "d3d12.dll", "d3d11.dll"):
                     shutil.copy2(os.path.join(LAYER, dll), d)
                 env = dict(env, VYR_CAPTURE=str(a.capture), VYR_DRED="1")
             r = run_one(d, exe, env or {}, a.seconds)

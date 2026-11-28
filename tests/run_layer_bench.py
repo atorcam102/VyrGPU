@@ -83,7 +83,7 @@ def main():
     exe_name = os.path.basename(a.exe)
     shutil.copy2(a.exe, native_dir)
     shutil.copy2(a.exe, layer_dir)
-    for dll in ("vyrgpu.dll", "dxgi.dll", "d3d12.dll"):
+    for dll in ("vyrgpu.dll", "dxgi.dll", "d3d12.dll", "d3d11.dll"):
         shutil.copy2(os.path.join(a.layer, dll), layer_dir)
 
     args = ["--frames", str(a.frames), "--capture", str(a.capture), "--load", str(a.load),

@@ -4,6 +4,7 @@ EXPORTS
   VyrCreateDXGIFactory1
   VyrCreateDXGIFactory2
   VyrD3D12CreateDevice
+  VyrD3D11On12CreateDevice
   Vyr_dxgi_ApplyCompatResolutionQuirking
   Vyr_dxgi_CompatString
   Vyr_dxgi_CompatValue
@@ -37,3 +38,53 @@ EXPORTS
   Vyr_d3d12_D3D12SerializeVersionedRootSignature
   Vyr_d3d12_GetBehaviorValue
   Vyr_d3d12_SetAppCompatStringPointer
+  Vyr_d3d11_CreateDirect3D11DeviceFromDXGIDevice
+  Vyr_d3d11_CreateDirect3D11SurfaceFromDXGISurface
+  Vyr_d3d11_D3D11CoreCreateDevice
+  Vyr_d3d11_D3D11CoreCreateLayeredDevice
+  Vyr_d3d11_D3D11CoreGetLayeredDeviceSize
+  Vyr_d3d11_D3D11CoreRegisterLayers
+  Vyr_d3d11_D3D11CreateDevice
+  Vyr_d3d11_D3D11CreateDeviceAndSwapChain
+  Vyr_d3d11_D3D11CreateDeviceForD3D12
+  Vyr_d3d11_D3DKMTCloseAdapter
+  Vyr_d3d11_D3DKMTCreateAllocation
+  Vyr_d3d11_D3DKMTCreateContext
+  Vyr_d3d11_D3DKMTCreateDevice
+  Vyr_d3d11_D3DKMTCreateSynchronizationObject
+  Vyr_d3d11_D3DKMTDestroyAllocation
+  Vyr_d3d11_D3DKMTDestroyContext
+  Vyr_d3d11_D3DKMTDestroyDevice
+  Vyr_d3d11_D3DKMTDestroySynchronizationObject
+  Vyr_d3d11_D3DKMTEscape
+  Vyr_d3d11_D3DKMTGetContextSchedulingPriority
+  Vyr_d3d11_D3DKMTGetDeviceState
+  Vyr_d3d11_D3DKMTGetDisplayModeList
+  Vyr_d3d11_D3DKMTGetMultisampleMethodList
+  Vyr_d3d11_D3DKMTGetRuntimeData
+  Vyr_d3d11_D3DKMTGetSharedPrimaryHandle
+  Vyr_d3d11_D3DKMTLock
+  Vyr_d3d11_D3DKMTOpenAdapterFromHdc
+  Vyr_d3d11_D3DKMTOpenResource
+  Vyr_d3d11_D3DKMTPresent
+  Vyr_d3d11_D3DKMTQueryAdapterInfo
+  Vyr_d3d11_D3DKMTQueryAllocationResidency
+  Vyr_d3d11_D3DKMTQueryResourceInfo
+  Vyr_d3d11_D3DKMTRender
+  Vyr_d3d11_D3DKMTSetAllocationPriority
+  Vyr_d3d11_D3DKMTSetContextSchedulingPriority
+  Vyr_d3d11_D3DKMTSetDisplayMode
+  Vyr_d3d11_D3DKMTSetDisplayPrivateDriverFormat
+  Vyr_d3d11_D3DKMTSetGammaRamp
+  Vyr_d3d11_D3DKMTSetVidPnSourceOwner
+  Vyr_d3d11_D3DKMTSignalSynchronizationObject
+  Vyr_d3d11_D3DKMTUnlock
+  Vyr_d3d11_D3DKMTWaitForSynchronizationObject
+  Vyr_d3d11_D3DKMTWaitForVerticalBlankEvent
+  Vyr_d3d11_D3DPerformance_BeginEvent
+  Vyr_d3d11_D3DPerformance_EndEvent
+  Vyr_d3d11_D3DPerformance_GetStatus
+  Vyr_d3d11_D3DPerformance_SetMarker
+  Vyr_d3d11_EnableFeatureLevelUpgrade
+  Vyr_d3d11_OpenAdapter10
+  Vyr_d3d11_OpenAdapter10_2

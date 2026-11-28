@@ -241,6 +241,51 @@ a header. Every result in this section comes from a clean rebuild
 (`--clean-first`). The GPU-bound AFR numbers were re-measured on it: native
 115.1 fps, auto 128.3 fps, 4:1 132.7 fps, consistent with section 4a.
 
+### 4d. First real engine: a commercial Unity 6 game (`real_app_unity.json`)
+
+Application: **Supermarket Simulator** (Unity 6000.3.6f1, Steam build).
+The executable and data are unmodified; it runs from a copy of the install
+folder with the four layer DLLs next to the `.exe`, and `-force-d3d12` is
+used.
+
+The Unity player log reports:
+- `Direct3D 12 [level 12.2]`
+- **`Renderer: VyrGPU Virtual Graphics Adapter (ID=0x1)`**
+- `VRAM: 21950 MB`, `App VRAM Budget: 20414 MB`
+
+The engine sees and budgets more memory than the RTX 5070 Ti has alone.
+
+| run (MEASURED, about 40 s each) | frames | RTX 5070 Ti / RTX 2060 | frame captured from the RTX 2060 |
+|---|---|---|---|
+| auto (default) | 17,528 | 17,486 / 42 | — (menu frames take ~0.02 ms on GPU0, so auto keeps the 2060 out apart from probes) |
+| AFR 0,1 | 4,033 | 2,017 / 2,016 | frame 601, splash screen: correct |
+| AFR 0,1 | 4,643 | 2,322 / 2,321 | frame 3501, **main menu with the 3D street scene, lighting and UI: correct** |
+| primary | 18,464 | 18,464 / 0 | — |
+
+The captures were checked visually and are not published (third-party
+content). The game ran without errors in every mode. Two non-fatal messages
+come from Unity's optional paths: DirectML not created, and pipeline
+libraries reported unsupported, which is VyrGPU's documented answer.
+
+What this game required, now part of the layer:
+1. **D3D11On12.** Unity creates a D3D11 device on top of its D3D12 device,
+   and D3D11On12 needs runtime internals. A new app-local `d3d11.dll`
+   forwarder (51 exports, same names and ordinals) builds it on GPU0's
+   physical device and queues. Its D3D11 work runs on GPU0 only.
+2. **Runtime-internal interfaces.** `d3d11.dll` asked the virtual adapter
+   for private DXGI interfaces. Such queries are answered by the GPU0
+   physical object, but only when the caller is a Windows graphics runtime
+   module. The application still gets `E_NOINTERFACE`.
+3. **Agility SDK redistributable missing in the install.** The game exports
+   `D3D12SDKPath=.\D3D12\`, but that folder was empty, so native D3D12
+   failed with `0x887E0003` and Unity fell back to D3D11. In the copy, the
+   official `D3D12Core.dll` 1.618.3 was added (Microsoft NuGet package);
+   the user's Steam install was not touched.
+
+Not measured yet: gameplay fps. The tested scenes (splash, main menu) are
+CPU-bound or very light. Measuring GPU-bound gameplay needs driving the
+game into a save.
+
 ### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)
 
 Source: github.com/microsoft/DirectX-Graphics-Samples at commit `68a2b1e9`, D3D12HelloWorld.

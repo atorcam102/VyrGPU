@@ -3,6 +3,7 @@
 
 #include "vyr_layer.h"
 
+#include <intrin.h>
 #include <shared_mutex>
 #include <unordered_set>
 
@@ -15,12 +16,16 @@ template <class I>
 class VBase : public I {
  public:
   virtual ~VBase() = default;
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+  __declspec(noinline) HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
     if (!ppv) return E_POINTER;
     if (riid == IID_IVyrObject || riid == __uuidof(IUnknown) || supports(riid)) {
       *ppv = static_cast<I*>(this);
       AddRef();
       return S_OK;
+    }
+    if (IUnknown* phys = runtime_delegate(); phys && is_runtime_caller(_ReturnAddress())) {
+      log_runtime_delegation(typeid(*this).name(), riid);
+      return phys->QueryInterface(riid, ppv);
     }
     *ppv = nullptr;
     return E_NOINTERFACE;
@@ -45,6 +50,8 @@ class VBase : public I {
  protected:
   virtual bool supports(REFIID riid) = 0;
   virtual void on_name() {}
+  // Physical GPU0 object answering runtime-internal interfaces (see vyr_layer.h).
+  virtual IUnknown* runtime_delegate() { return nullptr; }
   std::atomic<ULONG> ref_{1};
   PrivateData pd_;
   std::wstring name_;
@@ -108,6 +115,7 @@ class VResource : public VChild<ID3D12Resource2> {
   uint64_t sync_upload();
 
  protected:
+  IUnknown* runtime_delegate() override { return r[0].Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(ID3D12Resource) || riid == __uuidof(ID3D12Resource1) || riid == __uuidof(ID3D12Resource2) ||
            riid == __uuidof(ID3D12Pageable) || riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
@@ -127,6 +135,7 @@ class VHeap : public VChild<ID3D12Heap1> {
   }
 
  protected:
+  IUnknown* runtime_delegate() override { return h[0].Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(ID3D12Heap) || riid == __uuidof(ID3D12Heap1) || riid == __uuidof(ID3D12Pageable) ||
            riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
@@ -147,6 +156,7 @@ class VDescHeap : public VChild<ID3D12DescriptorHeap> {
   D3D12_GPU_DESCRIPTOR_HANDLE STDMETHODCALLTYPE GetGPUDescriptorHandleForHeapStart() override { return {gpu_[0]}; }
 
  protected:
+  IUnknown* runtime_delegate() override { return h[0].Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(ID3D12DescriptorHeap) || riid == __uuidof(ID3D12Pageable) ||
            riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
@@ -159,6 +169,7 @@ class VRootSig : public VChild<ID3D12RootSignature> {
   ComPtr<ID3D12RootSignature> r[kMaxGpus];
 
  protected:
+  IUnknown* runtime_delegate() override { return r[0].Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(ID3D12RootSignature) || riid == __uuidof(ID3D12DeviceChild) ||
            riid == __uuidof(ID3D12Object);
@@ -172,6 +183,7 @@ class VPipeline : public VChild<ID3D12PipelineState> {
   HRESULT STDMETHODCALLTYPE GetCachedBlob(ID3DBlob** b) override { return p[0]->GetCachedBlob(b); }
 
  protected:
+  IUnknown* runtime_delegate() override { return p[0].Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(ID3D12PipelineState) || riid == __uuidof(ID3D12Pageable) ||
            riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
@@ -185,6 +197,7 @@ class VAllocator : public VChild<ID3D12CommandAllocator> {
   HRESULT STDMETHODCALLTYPE Reset() override;
 
  protected:
+  IUnknown* runtime_delegate() override { return a[0].Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(ID3D12CommandAllocator) || riid == __uuidof(ID3D12Pageable) ||
            riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
@@ -197,6 +210,7 @@ class VQueryHeap : public VChild<ID3D12QueryHeap> {
   ComPtr<ID3D12QueryHeap> q[kMaxGpus];
 
  protected:
+  IUnknown* runtime_delegate() override { return q[0].Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(ID3D12QueryHeap) || riid == __uuidof(ID3D12Pageable) ||
            riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
@@ -209,6 +223,7 @@ class VCmdSig : public VChild<ID3D12CommandSignature> {
   ComPtr<ID3D12CommandSignature> s[kMaxGpus];
 
  protected:
+  IUnknown* runtime_delegate() override { return s[0].Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(ID3D12CommandSignature) || riid == __uuidof(ID3D12Pageable) ||
            riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
@@ -228,6 +243,7 @@ class VFence : public VChild<ID3D12Fence1> {
   HRESULT STDMETHODCALLTYPE Signal(UINT64 v) override;
 
  protected:
+  IUnknown* runtime_delegate() override { return f[0].Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(ID3D12Fence) || riid == __uuidof(ID3D12Fence1) || riid == __uuidof(ID3D12Pageable) ||
            riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
@@ -295,6 +311,7 @@ class VQueue : public VChild<ID3D12CommandQueue> {
   void enable_presentation();
 
  protected:
+  IUnknown* runtime_delegate() override { return q[0].Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(ID3D12CommandQueue) || riid == __uuidof(ID3D12Pageable) ||
            riid == __uuidof(ID3D12DeviceChild) || riid == __uuidof(ID3D12Object);
@@ -481,6 +498,7 @@ class VDevice : public VBase<ID3D12Device14> {
   VResource* wrap_backbuffer(ComPtr<ID3D12Resource> real, bool offscreen_gpu0);
 
  protected:
+  IUnknown* runtime_delegate() override { return dev_[0].Get(); }
   bool supports(REFIID riid) override;
 
  private:

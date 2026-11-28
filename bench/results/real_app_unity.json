@@ -1,0 +1,70 @@
+{
+  "tag": "MEASURED",
+  "application": "Supermarket Simulator (Unity 6000.3.6f1, Steam build, unmodified executable and data)",
+  "launch": "-force-d3d12 (the game selects D3D12 natively once its Agility SDK folder is populated)",
+  "deployment": "copy of the game folder; vyrgpu.dll + dxgi.dll + d3d12.dll + d3d11.dll next to the exe; Agility SDK D3D12Core.dll 1.618.3 placed in the copy because the installed D3D12 folder was empty (native D3D12 failed with 0x887E0003 before that)",
+  "unity_log": {
+    "Version": "Direct3D 12 [level 12.2]",
+    "Renderer": "VyrGPU Virtual Graphics Adapter (ID=0x1)",
+    "VRAM": "21950 MB",
+    "App VRAM Budget": "20414 MB",
+    "non_fatal": [
+      "DirectML device not created (0x887a0002)",
+      "D3D12PipelineLibrary not supported (VyrGPU reports DXGI_ERROR_UNSUPPORTED)"
+    ]
+  },
+  "auto_mode_run": {
+    "frames": 17528,
+    "gpu0": 17486,
+    "gpu1": 42,
+    "note": "menu frames ~0.02 ms on GPU0: adaptive AFR correctly keeps the RTX 2060 out except probes"
+  },
+  "runs": [
+    {
+      "run": "game_afr01",
+      "description": "AFR 0,1, capture frame 601 (splash)",
+      "frames": 4033,
+      "frames_per_gpu": {
+        "NVIDIA GeForce RTX 5070 Ti": 2017,
+        "NVIDIA GeForce RTX 2060": 2016
+      },
+      "cross_adapter_composites": 2016,
+      "capture": {
+        "frame": 601,
+        "rendered_by_gpu": 1,
+        "image_hash": "0ad08c1f7fd045b7"
+      }
+    },
+    {
+      "run": "game_primary",
+      "description": "primary (GPU0 only), capture frame 600 (splash)",
+      "frames": 18464,
+      "frames_per_gpu": {
+        "NVIDIA GeForce RTX 5070 Ti": 18464,
+        "NVIDIA GeForce RTX 2060": 0
+      },
+      "cross_adapter_composites": 0,
+      "capture": {
+        "frame": 600,
+        "rendered_by_gpu": 0,
+        "image_hash": "c9d4fac042309e0b"
+      }
+    },
+    {
+      "run": "game_afr01_late",
+      "description": "AFR 0,1, capture frame 3501 (main menu)",
+      "frames": 4643,
+      "frames_per_gpu": {
+        "NVIDIA GeForce RTX 5070 Ti": 2322,
+        "NVIDIA GeForce RTX 2060": 2321
+      },
+      "cross_adapter_composites": 2321,
+      "capture": {
+        "frame": 3501,
+        "rendered_by_gpu": 1,
+        "image_hash": "494ee533563c15bf"
+      }
+    }
+  ],
+  "visual_check": "frame 601 (splash) and frame 3501 (main menu with 3D scene) rendered by the RTX 2060 inspected visually: correct; images not published (third-party content)"
+}

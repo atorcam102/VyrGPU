@@ -3,6 +3,8 @@
 // forwarders).
 #include "vdevice.h"
 
+#include <d3d11.h>
+
 #include <intrin.h>
 
 #include <algorithm>
@@ -217,6 +219,12 @@ static const char* kD3d12Tramp[] = {"D3D12CoreCreateLayeredDevice", "D3D12CoreGe
                                     "D3D12PIXReportCounter", "D3D12SerializeRootSignature",
                                     "D3D12SerializeVersionedRootSignature", "GetBehaviorValue", "SetAppCompatStringPointer"};
 
+static const char* kD3d11Tramp[] = {"CreateDirect3D11DeviceFromDXGIDevice", "CreateDirect3D11SurfaceFromDXGISurface", "D3D11CoreCreateDevice", "D3D11CoreCreateLayeredDevice", "D3D11CoreGetLayeredDeviceSize", "D3D11CoreRegisterLayers", "D3D11CreateDevice", "D3D11CreateDeviceAndSwapChain", "D3D11CreateDeviceForD3D12", "D3DKMTCloseAdapter", "D3DKMTCreateAllocation", "D3DKMTCreateContext", "D3DKMTCreateDevice", "D3DKMTCreateSynchronizationObject", "D3DKMTDestroyAllocation", "D3DKMTDestroyContext", "D3DKMTDestroyDevice", "D3DKMTDestroySynchronizationObject", "D3DKMTEscape", "D3DKMTGetContextSchedulingPriority", "D3DKMTGetDeviceState", "D3DKMTGetDisplayModeList", "D3DKMTGetMultisampleMethodList", "D3DKMTGetRuntimeData", "D3DKMTGetSharedPrimaryHandle", "D3DKMTLock", "D3DKMTOpenAdapterFromHdc", "D3DKMTOpenResource", "D3DKMTPresent", "D3DKMTQueryAdapterInfo", "D3DKMTQueryAllocationResidency", "D3DKMTQueryResourceInfo", "D3DKMTRender", "D3DKMTSetAllocationPriority", "D3DKMTSetContextSchedulingPriority", "D3DKMTSetDisplayMode", "D3DKMTSetDisplayPrivateDriverFormat", "D3DKMTSetGammaRamp", "D3DKMTSetVidPnSourceOwner", "D3DKMTSignalSynchronizationObject", "D3DKMTUnlock", "D3DKMTWaitForSynchronizationObject", "D3DKMTWaitForVerticalBlankEvent", "D3DPerformance_BeginEvent", "D3DPerformance_EndEvent", "D3DPerformance_GetStatus", "D3DPerformance_SetMarker", "EnableFeatureLevelUpgrade", "OpenAdapter10", "OpenAdapter10_2"};
+static HMODULE g_d3d11 = nullptr;
+using PFN_On12 = HRESULT(WINAPI*)(IUnknown*, UINT, const D3D_FEATURE_LEVEL*, UINT, IUnknown* const*, UINT, UINT,
+                                  ID3D11Device**, ID3D11DeviceContext**, D3D_FEATURE_LEVEL*);
+static PFN_On12 g_real_on12 = nullptr;
+
 static void init_backend() {
   wchar_t sys[MAX_PATH];
   GetSystemDirectoryW(sys, MAX_PATH);
@@ -226,7 +234,7 @@ static void init_backend() {
   // delay-load by module name and reuses an already loaded module with that
   // name, so the app-local forwarders must be loaded before the real system
   // DLLs, or later by-name lookups would bind straight to System32.
-  for (const wchar_t* fwd : {L"d3d12.dll", L"dxgi.dll"}) {
+  for (const wchar_t* fwd : {L"d3d12.dll", L"dxgi.dll", L"d3d11.dll"}) {
     std::wstring p = g_exe_dir + fwd;
     if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) LoadLibraryExW(p.c_str(), nullptr, 0);
   }
@@ -239,6 +247,9 @@ static void init_backend() {
   size_t k = 0;
   for (auto* n : kDxgiTramp) vyr_tramp_table[k++] = reinterpret_cast<void*>(real_proc(b.dxgi, n));
   for (auto* n : kD3d12Tramp) vyr_tramp_table[k++] = reinterpret_cast<void*>(real_proc(b.d3d12, n));
+  g_d3d11 = LoadLibraryExW((g_sys_dir + L"\\d3d11.dll").c_str(), nullptr, 0);
+  for (auto* n : kD3d11Tramp) vyr_tramp_table[k++] = reinterpret_cast<void*>(real_proc(g_d3d11, n));
+  g_real_on12 = reinterpret_cast<PFN_On12>(real_proc(g_d3d11, "D3D11On12CreateDevice"));
 }
 
 // Calls coming from the OS graphics runtime itself (e.g. D3D12Core.dll asks
@@ -259,6 +270,26 @@ static bool caller_is_system(void* ret) {
   base = base ? base + 1 : path;
   return _wcsicmp(base, L"D3D12Core.dll") == 0 || _wcsicmp(base, L"D3D12SDKLayers.dll") == 0 ||
          _wcsicmp(base, L"d3d12.dll") == 0 || _wcsicmp(base, L"dxgi.dll") == 0;
+}
+
+bool is_runtime_caller(void* ret) {
+  HMODULE m = nullptr;
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                          static_cast<LPCWSTR>(ret), &m))
+    return false;
+  if (m == g_self) return false;  // VyrGPU's own queries must never be redirected
+  return caller_is_system(ret);
+}
+
+void log_runtime_delegation(const char* cls, REFIID riid) {
+  static std::mutex mu;
+  static std::vector<std::string> seen;
+  std::string k = std::string(cls) + guid_str(riid);
+  std::lock_guard<std::mutex> lk(mu);
+  for (auto& s : seen)
+    if (s == k) return;
+  seen.push_back(k);
+  VLOG("runtime-internal interface %s requested on %s: answered by the GPU0 physical object", guid_str(riid).c_str(), cls);
 }
 
 static void log_caller(const char* fn, void* ret) {
@@ -313,6 +344,30 @@ HRESULT WINAPI VyrD3D12CreateDevice(IUnknown* adapter, D3D_FEATURE_LEVEL fl, REF
     return create_vdevice(adapter, fl, riid, pp);
   }
   return backend().D3D12CreateDevice(adapter, fl, riid, pp);
+}
+
+// D3D11On12 builds a D3D11 device on top of a D3D12 device using runtime
+// internals, so it needs a physical device: the virtual device's GPU0 device
+// and GPU0 queues are passed. D3D11 work through it executes on GPU0 only.
+HRESULT WINAPI VyrD3D11On12CreateDevice(IUnknown* dev, UINT flags, const D3D_FEATURE_LEVEL* fl, UINT nfl,
+                                        IUnknown* const* queues, UINT nq, UINT mask, ID3D11Device** pd,
+                                        ID3D11DeviceContext** pc, D3D_FEATURE_LEVEL* chosen) {
+  if (!g_real_on12) return E_NOTIMPL;
+  void* ret = _ReturnAddress();
+  if (caller_is_system(ret) || !is_vyr(dev)) return g_real_on12(dev, flags, fl, nfl, queues, nq, mask, pd, pc, chosen);
+  ComPtr<ID3D12Device> d;
+  if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&d)))) return E_INVALIDARG;
+  VDevice* vd = static_cast<VDevice*>(static_cast<ID3D12Device14*>(static_cast<ID3D12Device*>(d.Get())));
+  std::vector<IUnknown*> pq;
+  for (UINT i = 0; i < nq; ++i) {
+    ComPtr<ID3D12CommandQueue> q;
+    if (!queues[i] || FAILED(queues[i]->QueryInterface(IID_PPV_ARGS(&q))) || !is_vyr(q.Get())) return E_INVALIDARG;
+    pq.push_back(static_cast<VQueue*>(q.Get())->q[0].Get());
+  }
+  HRESULT hr = g_real_on12(vd->d(0), flags, fl, nfl, pq.data(), nq, mask, pd, pc, chosen);
+  VLOG("D3D11On12CreateDevice on the virtual device: created on GPU0 (hr 0x%08lx); its D3D11 work runs on GPU0 only",
+       (unsigned long)hr);
+  return hr;
 }
 
 }  // extern "C"

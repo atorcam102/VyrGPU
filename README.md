@@ -76,6 +76,7 @@ These figures measure API coverage and criteria, not speed.
 | Compute, data resident on the GPUs | 11.40 ms | 9.07 ms | **+25.7 %** |
 | Dependent stencil (64 KiB halo per chunk) | 22.41 ms | 19.84 ms | **+13.0 %** |
 | Transfer-bound compute over the x1 link | — | scheduler keeps it on the 5070 Ti | 0 % (2060 would make it slower) |
+| Real game (Unity 6, unmodified, D3D12) | Renderer: RTX 5070 Ti, 16 GB | **Renderer: "VyrGPU Virtual Graphics Adapter", 21950 MB**; RTX 2060 renders its frames correctly in AFR | runs ✅ (gameplay fps not measured yet) |
 | VRAM usable as one logical space | 15.62 GiB physical (13.75 GiB usable fully resident) | 18.50 GiB resident, verified | **+18.4 %** vs physical, **+34.5 %** vs usable |
 
 ## Build
@@ -109,9 +110,10 @@ Outputs: `build/bin/` (tools, `dx12_spin`) and `build/layer_bin/`
 
 ## Using the virtual adapter with an application
 
-Copy `vyrgpu.dll`, `dxgi.dll` and `d3d12.dll` from `build/layer_bin/` next to
-the application's `.exe`. Delete them to undo. Nothing else on the system
-changes.
+Copy `vyrgpu.dll`, `dxgi.dll`, `d3d12.dll` and `d3d11.dll` from
+`build/layer_bin/` next to the application's `.exe`. Delete them to undo.
+Nothing else on the system changes. D3D11 and D3D11On12 work that an
+application does on the virtual adapter runs on the primary GPU.
 
 Environment variables:
 * `VYR_MODE=afr|broadcast|primary`

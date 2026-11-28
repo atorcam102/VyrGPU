@@ -56,7 +56,7 @@ Read these before proposing work:
 |---|---|
 | `src/core/` | `vyr_core` static library: GPUs, PCIe, topology, logical space, scheduler, kernels, JSON |
 | `tools/` | measurement tools (`vyr_probe`, `vyr_vram`, `vyr_compute`, `vyr_diag`, `vyr_model`) |
-| `layer/` | transparent layer: `vyrgpu.dll` + `dxgi.dll`/`d3d12.dll` forwarders |
+| `layer/` | transparent layer: `vyrgpu.dll` + `dxgi.dll`/`d3d12.dll`/`d3d11.dll` forwarders |
 | `layer/gen_exports.py` | **generates** `trampolines.asm`, `vyrgpu.def`, `fwd_*.cpp`; edit the script, not the outputs |
 | `tests/` | `dx12_spin` conformance app and Python runners |
 | `bench/results/` | JSON/log outputs of the tools (data used by the docs) |

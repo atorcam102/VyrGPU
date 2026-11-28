@@ -115,4 +115,15 @@ class PrivateData {
 
 std::string guid_str(REFGUID g);
 
+// Runtime-internal interfaces. The Windows graphics runtime (d3d11.dll,
+// d3d11on12.dll, D3D12Core.dll, dxgi.dll, ...) queries objects the
+// application hands it for private interfaces VyrGPU does not virtualise
+// (e.g. D3D11CreateDevice on the virtual adapter, D3D11On12CreateDevice on
+// the virtual device). Such queries - and only when they come from a runtime
+// module, never from the application - are answered by the matching
+// physical object of the primary GPU. The work done through them runs on
+// GPU0 only.
+bool is_runtime_caller(void* return_address);
+void log_runtime_delegation(const char* cls, REFIID riid);
+
 }  // namespace vyrl

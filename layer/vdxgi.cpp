@@ -2,6 +2,8 @@
 // Adapter" and swap chain with cross-adapter frame compositing.
 #include "vdevice.h"
 
+#include <intrin.h>
+
 #include <cstring>
 
 namespace vyrl {
@@ -10,12 +12,16 @@ template <class I>
 class DBase : public I {
  public:
   virtual ~DBase() = default;
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+  __declspec(noinline) HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
     if (!ppv) return E_POINTER;
     if (riid == IID_IVyrObject || riid == __uuidof(IUnknown) || riid == __uuidof(IDXGIObject) || supports(riid)) {
       *ppv = static_cast<I*>(this);
       AddRef();
       return S_OK;
+    }
+    if (IUnknown* phys = runtime_delegate(); phys && is_runtime_caller(_ReturnAddress())) {
+      log_runtime_delegation(typeid(*this).name(), riid);
+      return phys->QueryInterface(riid, ppv);
     }
     *ppv = nullptr;
     return E_NOINTERFACE;
@@ -32,6 +38,7 @@ class DBase : public I {
 
  protected:
   virtual bool supports(REFIID riid) = 0;
+  virtual IUnknown* runtime_delegate() { return nullptr; }
   std::atomic<ULONG> ref_{1};
   PrivateData pd_;
 };
@@ -130,6 +137,7 @@ class VAdapter : public DBase<IDXGIAdapter4> {
   }
 
  protected:
+  IUnknown* runtime_delegate() override { return physical().adapters[0].Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(IDXGIAdapter) || riid == __uuidof(IDXGIAdapter1) || riid == __uuidof(IDXGIAdapter2) ||
            riid == __uuidof(IDXGIAdapter3) || riid == __uuidof(IDXGIAdapter4);
@@ -249,6 +257,7 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
   }
 
  protected:
+  IUnknown* runtime_delegate() override { return real_.Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(IDXGIDeviceSubObject) || riid == __uuidof(IDXGISwapChain) ||
            riid == __uuidof(IDXGISwapChain1) || riid == __uuidof(IDXGISwapChain2) || riid == __uuidof(IDXGISwapChain3) ||
@@ -688,6 +697,7 @@ class VFactory : public DBase<IDXGIFactory7> {
   HRESULT STDMETHODCALLTYPE UnregisterAdaptersChangedEvent(DWORD c) override { return real_->UnregisterAdaptersChangedEvent(c); }
 
  protected:
+  IUnknown* runtime_delegate() override { return real_.Get(); }
   bool supports(REFIID riid) override {
     return riid == __uuidof(IDXGIFactory) || riid == __uuidof(IDXGIFactory1) || riid == __uuidof(IDXGIFactory2) ||
            riid == __uuidof(IDXGIFactory3) || riid == __uuidof(IDXGIFactory4) || riid == __uuidof(IDXGIFactory5) ||

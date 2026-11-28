@@ -116,6 +116,7 @@ class VList : public VChild<ID3D12GraphicsCommandList10> {
   void STDMETHODCALLTYPE DispatchGraph(const D3D12_DISPATCH_GRAPH_DESC*) override;
 
  protected:
+  IUnknown* runtime_delegate() override { return l[0].Get(); }
   bool supports(REFIID riid) override;
   void on_name() override;
   void note_readback(ID3D12Resource* r);
