@@ -16,7 +16,7 @@
 // Every timing is wall clock from "host data ready" to "all results in host
 // memory", i.e. it includes every transfer, synchronisation and scheduling cost.
 //
-// Usage: vyr_compute [--reps 3] [--only name] [--out path]
+// Usage: vyr_compute [--reps 3] [--only name] [--topology path] [--out path]
 #include "core/compute.h"
 #include "core/host_memory.h"
 #include "core/scheduler.h"
@@ -24,7 +24,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
+#include <cmath>
 #include <cstring>
+#include <exception>
+#include <filesystem>
+#include <mutex>
 #include <random>
 #include <thread>
 
@@ -187,17 +192,45 @@ double calibrate_rate(Worker& wk, const Workload& w) {
     c.submit_and_wait();
     best = std::min(best, t.seconds(0, 1));
   }
-  return double(kChunk) / best;
+  const double rate = double(kChunk) / best;
+  if (!std::isfinite(rate) || rate <= 0) fail("Invalid GPU calibration interval");
+  return rate;
 }
+
+// Propagate worker failures to the tool instead of terminating inside a
+// thread. Join existing workers during unwinding if another launch fails.
+class Jobs {
+ public:
+  template <typename F>
+  void start(F fn) {
+    pending_.emplace_back([this, fn = std::move(fn)] {
+      try {
+        fn();
+      } catch (...) {
+        std::lock_guard lock(mutex_);
+        if (!error_) error_ = std::current_exception();
+      }
+    });
+  }
+  void finish() {
+    pending_.clear();
+    if (error_) std::rethrow_exception(error_);
+  }
+
+ private:
+  std::mutex mutex_;
+  std::exception_ptr error_;
+  std::vector<std::jthread> pending_;
+};
 
 // Power-state governor (benchmark form): GPU drivers drop PCIe link speed and
 // clocks after ~1-2 s idle and need ~300 ms of sustained traffic to recover
 // (measured by vyr_diag). Before a timed run every GPU is kept busy with DMA
 // and kernels for `ms` milliseconds so the run measures the warm state.
 void warm_up(std::vector<std::unique_ptr<Worker>>& workers, HostSharedBuffer& host, double ms) {
-  std::vector<std::thread> th;
+  Jobs jobs;
   for (auto& wp : workers)
-    th.emplace_back([&, w = wp.get()] {
+    jobs.start([&, w = wp.get()] {
       Gpu& g = w->g;
       CmdContext c(g.device(), g.copy());
       CmdContext k(g.device(), g.compute());
@@ -212,7 +245,7 @@ void warm_up(std::vector<std::unique_ptr<Worker>>& workers, HostSharedBuffer& ho
         g.copy().wait_cpu(v);
       }
     });
-  for (auto& t : th) t.join();
+  jobs.finish();
 }
 
 // ---------------------------------------------------------------------------
@@ -220,13 +253,13 @@ void warm_up(std::vector<std::unique_ptr<Worker>>& workers, HostSharedBuffer& ho
 template <typename F>
 void parallel_for(uint64_t n, F fn) {
   unsigned nt = std::max(1u, std::thread::hardware_concurrency());
-  std::vector<std::thread> th;
+  Jobs jobs;
   for (unsigned t = 0; t < nt; ++t)
-    th.emplace_back([&, t] {
+    jobs.start([&, t] {
       uint64_t a = n * t / nt, b = n * (t + 1) / nt;
       fn(a, b, t);
     });
-  for (auto& x : th) x.join();
+  jobs.finish();
 }
 
 uint32_t cpu_resident_sum(uint64_t n, uint32_t iters) {
@@ -252,19 +285,29 @@ struct RunResult {
 }  // namespace
 
 int main(int argc, char** argv) {
-  int reps = 3;
-  bool cold = false, allow_busy = false;
-  std::string only, out = "bench/results/compute_aggregation.json";
-  for (int i = 1; i < argc; ++i) {
-    std::string a = argv[i];
-    if (a == "--reps" && i + 1 < argc) reps = std::stoi(argv[++i]);
-    else if (a == "--only" && i + 1 < argc) only = argv[++i];
-    else if (a == "--out" && i + 1 < argc) out = argv[++i];
-    else if (a == "--cold") cold = true;
-    else if (a == "--allow-busy") allow_busy = true;
-  }
-  const double warm_ms = cold ? 0.0 : 400.0;
   try {
+    int reps = 3;
+    bool cold = false, allow_busy = false, explicit_topology = false;
+    std::string only, out = "bench/results/compute_aggregation.json", topology = "bench/results/topology.json";
+    for (int i = 1; i < argc; ++i) {
+      const std::string a = argv[i];
+      if (a == "--cold") cold = true;
+      else if (a == "--allow-busy") allow_busy = true;
+      else if (i + 1 >= argc || !*argv[i + 1]) fail("Missing value for " + a);
+      else if (a == "--reps") {
+        const std::string value = argv[++i];
+        const char* end = value.data() + value.size();
+        const auto result = std::from_chars(value.data(), end, reps);
+        if (result.ec != std::errc{} || result.ptr != end || reps < 1) fail("--reps must be a positive integer");
+      } else if (a == "--only") only = argv[++i];
+      else if (a == "--out") out = argv[++i];
+      else if (a == "--topology") {
+        topology = argv[++i];
+        explicit_topology = true;
+      } else fail("Unknown argument " + a);
+    }
+    const double warm_ms = cold ? 0.0 : 400.0;
+    bool verified = true;
     auto gpus = enumerate_gpus();
     if (gpus.size() < 2) fail("need at least two discrete GPUs");
     if (!ensure_gpus_idle(gpus, allow_busy)) return 2;
@@ -279,11 +322,22 @@ int main(int argc, char** argv) {
 
     // Link models from the topology probe (fallback: 80% of theoretical PCIe).
     TopologyProfile topo;
-    bool have_topo = false;
-    try {
-      topo = TopologyProfile::from_json(Json::load("bench/results/topology.json"));
-      have_topo = topo.gpus.size() >= gp.size();
-    } catch (...) {}
+    const bool have_topo = explicit_topology || std::filesystem::exists(topology);
+    if (have_topo) {
+      const auto profile = Json::load(topology);
+      topo = TopologyProfile::from_json(profile);
+      if (topo.gpus.size() != gp.size()) fail("Topology GPU count changed. Run vyr_probe again");
+      for (size_t i = 0; i < gp.size(); ++i) {
+        const auto& g = profile["gpus"][i];
+        const auto& pc = g["pcie"];
+        const auto& current = gp[i]->pci();
+        if (g["name"].str() != gp[i]->name() ||
+            (current.valid && pc["valid"].boolean() &&
+             (current.bus != pc.count("bus") || current.device != pc.count("device") ||
+              current.function != pc.count("function"))))
+          fail("Topology adapter or PCI address changed. Run vyr_probe again");
+      }
+    }
     std::vector<LinkModel> h2d(gp.size()), d2h(gp.size());
     std::vector<double> duplex(gp.size(), 1.5);
     for (size_t i = 0; i < gp.size(); ++i) {
@@ -293,6 +347,7 @@ int main(int argc, char** argv) {
         duplex[i] = topo.gpus[i].duplex_factor;
       } else {
         double bw = gp[i]->pci().theoretical_bw_effective() * 0.8;
+        if (!std::isfinite(bw) || bw <= 0) fail("Missing PCIe bandwidth. Run vyr_probe first");
         h2d[i] = d2h[i] = LinkModel{50e-6, bw};
       }
       std::printf("gpu%zu link model: H2D %.2f GB/s (+%.0f us), D2H %.2f GB/s (+%.0f us)%s\n", i,
@@ -309,6 +364,12 @@ int main(int argc, char** argv) {
     };
 
     Json report = Json::object();
+    report["link_source"] = have_topo ? "MEASURED by vyr_probe" : "ESTIMATED at 80% of the PCIe link rate";
+    report["model_tag"] = "ESTIMATED";
+    report["timings"] = "MEASURED";
+    Json names = Json::array();
+    for (auto* g : gp) names.push(g->name());
+    report["gpu_names"] = names;
     report["mode"] = cold ? "cold (no warm-up: GPUs may start in low power / reduced PCIe link state)"
                           : "warm (400 ms sustained load before each timed run)";
     Json jw = Json::array();
@@ -320,7 +381,6 @@ int main(int argc, char** argv) {
 
     for (auto& w : wls) {
       if (!only.empty() && w.name.find(only) == std::string::npos) continue;
-      (void)0;
       // Adaptive granularity: ~64 chunks so the slowest device can receive a
       // share as small as ~1.5% without a large fill/drain penalty.
       w.chunk = std::clamp<uint64_t>(w.n / 64, 256 * 1024, kChunk);
@@ -394,7 +454,7 @@ int main(int argc, char** argv) {
       for (auto& st : strategies) {
         std::vector<double> walls;
         bool all_ok = true;
-        std::string detail;
+        std::string detail, first_error;
         Json per_gpu;
         for (int r = 0; r < reps; ++r) {
           if (w.kind == Kind::HostAxpy)
@@ -419,16 +479,19 @@ int main(int argc, char** argv) {
             }
           }
           std::atomic<uint64_t> next{0};
-          // Online per-chunk cost estimates for the guarded queue (seeded by the model).
-          std::vector<std::atomic<double>> chunk_cost(gp.size());
+          // Keep the fastest worker eligible. With three or more GPUs the
+          // combined rate of the others can outvote every worker at the tail.
+          std::vector<double> chunk_cost(gp.size());
           for (size_t i = 0; i < gp.size(); ++i)
             chunk_cost[i] = per_item_cost(cost[i], prof) * double(w.chunk) + cost[i].h2d.latency_s;
+          auto fastest = std::min_element(chunk_cost.begin(), chunk_cost.end());
+          const auto finisher = size_t(fastest - chunk_cost.begin());
           if (warm_ms > 0) warm_up(workers, hin, warm_ms);
           double t0 = now_sec();
-          std::vector<std::thread> th;
+          Jobs jobs;
           for (size_t i = 0; i < gp.size(); ++i) {
             if (st.dynamic == 0 && ranges[i].first == ranges[i].second) continue;
-            th.emplace_back([&, i] {
+            jobs.start([&, i] {
               Worker& wk = *workers[i];
               if (st.dynamic == 1) {
                 for (uint64_t c; (c = next.fetch_add(1)) < nchunks;) wk.process(w, c, &hin, &hout);
@@ -440,13 +503,11 @@ int main(int argc, char** argv) {
                   if (cur >= nchunks) break;
                   double others = 0;
                   for (size_t h = 0; h < gp.size(); ++h)
-                    if (h != i) others += 1.0 / chunk_cost[h].load();
+                    if (h != i) others += 1.0 / chunk_cost[h];
                   double drain_others = others > 0 ? double(nchunks - cur) / others : 1e30;
-                  if (chunk_cost[i].load() > drain_others) break;
+                  if (i != finisher && chunk_cost[i] > drain_others) break;
                   if (!next.compare_exchange_weak(cur, cur + 1)) continue;
-                  double c0 = now_sec();
                   wk.process(w, cur, &hin, &hout);
-                  (void)c0;
                 }
               } else {
                 for (uint64_t c = ranges[i].first; c < ranges[i].second; ++c) wk.process(w, c, &hin, &hout);
@@ -455,8 +516,15 @@ int main(int argc, char** argv) {
               wk.finish_s = now_sec() - t0;
             });
           }
-          for (auto& t : th) t.join();
+          jobs.finish();
           double wall = now_sec() - t0;
+          uint64_t processed = 0, submitted = 0;
+          for (const auto& wk : workers) {
+            processed += wk->items;
+            submitted += wk->chunks;
+          }
+          if (submitted != nchunks || processed != w.n) fail("Incomplete compute coverage for " + st.name);
+          if (!std::isfinite(wall) || wall <= 0) fail("Invalid compute duration");
           walls.push_back(wall);
 
           // Verify.
@@ -491,6 +559,11 @@ int main(int argc, char** argv) {
             ok = bad == 0;
             detail = "full check: " + std::to_string(bad.load()) + " mismatches";
           }
+          if (!ok) {
+            std::fprintf(stderr, "%s/%s repetition %d failed: %s\n", w.name.c_str(), st.name.c_str(),
+                         r + 1, detail.c_str());
+            if (all_ok) first_error = detail;
+          }
           all_ok = all_ok && ok;
           if (r == reps - 1) {
             per_gpu = Json::array();
@@ -516,7 +589,8 @@ int main(int argc, char** argv) {
         std::printf("  %-16s %9.2f ms  speedup %5.2fx  shares [", st.name.c_str(), wall * 1e3,
                     single0_wall > 0 ? single0_wall / wall : 1.0);
         for (size_t i = 0; i < gp.size(); ++i) std::printf("%s%.2f", i ? " " : "", eff_shares[i]);
-        std::printf("]  model %8.2f ms  %s  (%s)\n", predicted * 1e3, all_ok ? "OK" : "FAIL", detail.c_str());
+        std::printf("]  model %8.2f ms  %s  (%s)\n", predicted * 1e3, all_ok ? "OK" : "FAIL",
+                    (all_ok ? detail : first_error).c_str());
         Json jr = Json::object();
         jr["strategy"] = st.name;
         jr["wall_ms_median"] = wall * 1e3;
@@ -526,7 +600,8 @@ int main(int argc, char** argv) {
         jr["speedup_vs_single0"] = single0_wall > 0 ? single0_wall / wall : 1.0;
         jr["model_predicted_ms"] = predicted * 1e3;
         jr["verified"] = all_ok;
-        jr["verification"] = detail;
+        jr["verification"] = all_ok ? detail : first_error;
+        verified &= all_ok;
         jr["per_gpu"] = per_gpu;
         jruns.push(jr);
       }
@@ -641,9 +716,9 @@ int main(int argc, char** argv) {
             for (auto& wk : workers) wk->reset_stats();
             if (warm_ms > 0) warm_up(workers, hin, warm_ms);
             double t0 = now_sec();
-            std::vector<std::thread> th;
+            Jobs jobs;
             for (size_t g = 0; g < gp.size(); ++g)
-              th.emplace_back([&, g] {
+              jobs.start([&, g] {
                 CmdContext c(gp[g]->device(), gp[g]->compute());
                 bool any = false;
                 for (uint32_t i = 0; i < K; ++i)
@@ -653,11 +728,10 @@ int main(int argc, char** argv) {
                   }
                 if (any) c.submit_and_wait();
               });
-            for (auto& t : th) t.join();
-            th.clear();
+            jobs.finish();
             double tx0 = now_sec();
             for (size_t dir = 0; dir < 2; ++dir)
-              th.emplace_back([&, dir] {
+              jobs.start([&, dir] {
                 for (uint32_t i = 0; i < K; ++i) {
                   int o = own[i], n = own[(i + 1) % K];
                   if (o == n || n != int(dir)) continue;
@@ -665,11 +739,10 @@ int main(int argc, char** argv) {
                   ch.copy(abuf[n][(i + 1) % K].Get(), 0, nbuf[o][i].Get(), 0, H * 4);
                 }
               });
-            for (auto& t : th) t.join();
-            th.clear();
+            jobs.finish();
             t_xfer_last = now_sec() - tx0;
             for (size_t g = 0; g < gp.size(); ++g)
-              th.emplace_back([&, g] {
+              jobs.start([&, g] {
                 CmdContext c(gp[g]->device(), gp[g]->direct());
                 bool any = false;
                 for (uint32_t i = 0; i < K; ++i) {
@@ -695,8 +768,10 @@ int main(int argc, char** argv) {
                 }
                 if (any) c.submit_and_wait();
               });
-            for (auto& t : th) t.join();
-            walls.push_back(now_sec() - t0);
+            jobs.finish();
+            const double wall = now_sec() - t0;
+            if (!std::isfinite(wall) || wall <= 0) fail("Invalid DAG duration");
+            walls.push_back(wall);
             uint32_t sum = 0;
             for (auto& wk : workers) sum += wk->read_counter();
             ok = ok && sum == ref;
@@ -704,7 +779,11 @@ int main(int argc, char** argv) {
           std::sort(walls.begin(), walls.end());
           double wall = walls[walls.size() / 2];
           if (pname == "single0") base_wall = wall;
-          if (pname.rfind("warmup", 0) == 0) continue;
+          if (pname.rfind("warmup", 0) == 0) {
+            if (!ok) fail("DAG warm-up verification failed");
+            continue;
+          }
+          verified &= ok;
           uint32_t on1 = 0;
           for (int o : own) on1 += o == 1;
           std::printf("  %-24s %9.2f ms  speedup %5.2fx  chunks gpu0/gpu1 %2u/%2u  crossings %2u (xfer %.1f ms)  model %.2f ms  %s\n",
@@ -730,8 +809,11 @@ int main(int argc, char** argv) {
 
     CreateDirectoryW(L"bench", nullptr);
     CreateDirectoryW(L"bench\\results", nullptr);
-    report.save(out);
+    if (!jw.size() && !report.has("dag")) fail("No workloads matched --only");
+    report["all_verified"] = verified;
+    if (!report.save(out)) fail("Cannot write " + out);
     std::printf("\nSaved %s\n", out.c_str());
+    if (!verified) return 1;
   } catch (const std::exception& e) {
     std::fprintf(stderr, "vyr_compute: %s\n", e.what());
     return 1;
