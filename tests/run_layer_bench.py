@@ -82,12 +82,14 @@ def check_run(r, frames, capture, queue_checks, cwd):
     counts = [g["command_lists_executed"] for g in gpus]
     if mode == "primary" and (not counts[0] or any(counts[1:])):
         return "primary mode did not run exclusively on GPU0"
-    if mode == "broadcast" and (not counts[0] or len(set(counts)) != 1):
+    if mode == "broadcast" and (len(counts) < 2 or not counts[0] or len(set(counts)) != 1):
         return "unequal broadcast batches"
     if mode == "afr" and stats.get("afr_auto") != (r["env"]["VYR_AFR"] == "auto"):
         return "unexpected AFR mode"
     if mode == "afr" and r["env"]["VYR_AFR"] != "auto":
         pattern = [int(x) for x in r["env"]["VYR_AFR"].split(",")]
+        if stats.get("afr_pattern") != pattern:
+            return "requested AFR pattern was not applied"
         if max(pattern) >= len(gpus):
             return "requested AFR GPU unavailable"
         # The first frame always initializes every GPU and presents on GPU0.
@@ -141,7 +143,8 @@ def main():
         queue_checks = "--queue-checks" in args
         if queue_checks and env:
             env = dict(env, VYR_CAPTURE=str(a.capture))
-        for f in ("vyrgpu_stats.json", "vyrgpu.log", "vyrgpu_capture.bmp", name + ".bmp"):
+        presented = name + "_presented.bmp"
+        for f in ("vyrgpu_stats.json", "vyrgpu.log", "vyrgpu_capture.bmp", name + ".bmp", presented):
             try:
                 os.remove(os.path.join(cwd, f))
             except FileNotFoundError:
@@ -154,6 +157,16 @@ def main():
             with open(sp, encoding="utf-8") as f:
                 r["vyrgpu_stats"] = json.load(f)
         r["error"] = check_run(r, a.frames, a.capture, queue_checks, cwd)
+        if queue_checks and env:
+            capture = Path(cwd) / "vyrgpu_capture.bmp"
+            if capture.is_file():
+                shutil.copy2(capture, Path(cwd) / presented)
+            if not r["error"]:
+                reference = Path(native_dir) / "native.bmp"
+                if not reference.is_file():
+                    r["error"] = "missing native BMP"
+                elif (Path(cwd) / (name + ".bmp")).read_bytes() != reference.read_bytes():
+                    r["error"] = "application image differs from the native BMP"
         if r["error"]:
             print(name, r["error"], *r["log_tail"], sep="\n")
         results["runs"].append(r)

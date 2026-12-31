@@ -1,5 +1,6 @@
 """Shared preconditions and image checks for the D3D12 runners."""
 import re
+import struct
 import subprocess
 import time
 from pathlib import Path
@@ -41,11 +42,22 @@ def check_presented(stats, env, frame, directory):
         return "no frames recorded on the capture GPU"
     if env["VYR_MODE"] == "afr" and env["VYR_AFR"] != "auto":
         pattern = [int(x) for x in env["VYR_AFR"].split(",")]
+        if stats.get("afr_auto") is not False or stats.get("afr_pattern") != pattern:
+            return "unexpected AFR configuration"
         if max(pattern) >= len(gpus) or gpu != (pattern[frame % len(pattern)] if frame else 0):
             return "unexpected AFR capture GPU"
     elif env["VYR_MODE"] != "afr" and gpu != 0:
         return "expected a GPU0 capture"
     bmp = Path(directory) / "vyrgpu_capture.bmp"
-    if not bmp.is_file() or bmp.stat().st_size <= 54:
+    if not bmp.is_file():
         return "missing presented image"
+    with bmp.open("rb") as stream:
+        header = stream.read(54)
+    if len(header) != 54 or header[:2] != b"BM":
+        return "missing or truncated BMP header"
+    size, offset, dib, width, height, planes, depth, compression, pixels = struct.unpack_from(
+        "<I4xIIiiHHII", header, 2)
+    if (offset != 54 or dib != 40 or width <= 0 or height <= 0 or planes != 1 or depth != 32 or
+            compression or pixels != width * height * 4 or size != offset + pixels or size != bmp.stat().st_size):
+        return "invalid or incomplete presented image"
     return None

@@ -129,7 +129,9 @@ Conclusions from v2:
 queue and readback changes. The optional queue checks submit 65 command
 lists together, wait for any and all fences, capture a separate readback
 and resolve the draw's input assembly statistics after presentation.
-The runner compares that image with the actual swap-chain
+They use overlapping placed buffers for the frame constants and compare
+the allocation layout with and without per-resource offsets. The runner
+checks the BMP headers and compares the image bytes with the swap-chain
 buffer and the native image. This mode adds synchronous captures and is
 for correctness only. The layer can save 8-bit RGBA, BGRA and BGRX images.
 Other formats are reported as unsupported for capture.
@@ -140,6 +142,7 @@ py -3 tests/run_layer_bench.py --load 0 --frames 240 --capture 201 --patterns "1
 ```
 
 The D3D12 runners now fail on missing captures or failed processes.
+Queue-check mode retains a separate `*_presented.bmp` per layer configuration.
 The Microsoft sample runner requires all samples and compares captures
 across the three virtual configurations. Native samples have no layer
 capture. Neither suite has been run for this change.

@@ -21,7 +21,7 @@ void VList::note_readback(ID3D12Resource* r) {
 }
 
 HRESULT VList::Close() {
-  HRESULT hr = query_recording_failed_ ? E_OUTOFMEMORY : S_OK;
+  HRESULT hr = recording_failed_ ? E_OUTOFMEMORY : S_OK;
   FOR_G {
     HRESULT h = l[g]->Close();
     if (FAILED(h)) hr = h;
@@ -31,8 +31,9 @@ HRESULT VList::Close() {
 
 HRESULT VList::Reset(ID3D12CommandAllocator* a, ID3D12PipelineState* p) {
   readback_writes.clear();
+  immediate_writes.clear();
   queries_.clear();
-  query_recording_failed_ = false;
+  recording_failed_ = false;
   gpu_work_ = false;
   has_copy_ = false;
   for (auto& r : replay_) r.clear();
@@ -247,7 +248,7 @@ void VList::track_query(VQueryHeap* heap, UINT first, UINT count, bool resolve) 
   try {
     queries_.push_back({heap, first, count, resolve});
   } catch (const std::bad_alloc&) {
-    query_recording_failed_ = true;
+    recording_failed_ = true;
   }
 }
 void VList::BeginQuery(ID3D12QueryHeap* q, D3D12_QUERY_TYPE t, UINT i) {

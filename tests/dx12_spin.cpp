@@ -442,12 +442,49 @@ int main(int argc, char** argv) {
   device->CreateShaderResourceView(tex.Get(), &srv, srv_heap->GetCPUDescriptorHandleForHeapStart());
 
   // ---- persistently mapped per-frame constant buffers ----
-  auto cbd = bufdesc(sizeof(FrameCB) * kFrames);
-  ComPtr<ID3D12Resource> cb;
-  CHECK(device->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &cbd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                        IID_PPV_ARGS(&cb)));
-  FrameCB* cbp = nullptr;
-  CHECK(cb->Map(0, &none, reinterpret_cast<void**>(&cbp)));
+  constexpr UINT64 page = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+  const UINT64 cb_offset = queue_checks ? 2 * page : 0;
+  auto cbd = bufdesc(cb_offset + sizeof(FrameCB) * kFrames);
+  ComPtr<ID3D12Heap> cb_heap;
+  ComPtr<ID3D12Resource> cb, overlap;
+  if (queue_checks) {
+    // Drop a same-base alias, then leave a smaller overlapping buffer live.
+    // The address used by the draw belongs only to the original buffer.
+    D3D12_RESOURCE_DESC descs[] = {cbd, bufdesc(256)};
+    auto info = device->GetResourceAllocationInfo(0, 2, descs);
+    ComPtr<ID3D12Device4> d4;
+    CHECK(device.As(&d4));
+    D3D12_RESOURCE_ALLOCATION_INFO1 offsets[2]{};
+    auto detail = d4->GetResourceAllocationInfo1(0, 2, descs, offsets);
+    if (info.SizeInBytes == UINT64_MAX || info.SizeInBytes != detail.SizeInBytes ||
+        info.Alignment != detail.Alignment || !offsets[1].Alignment || offsets[0].Offset ||
+        offsets[0].SizeInBytes < cbd.Width || offsets[1].Offset < offsets[0].SizeInBytes ||
+        offsets[1].Offset % offsets[1].Alignment || offsets[1].Offset > info.SizeInBytes ||
+        offsets[1].SizeInBytes > info.SizeInBytes - offsets[1].Offset) CHECK(E_FAIL);
+    D3D12_HEAP_DESC hd{};
+    hd.SizeInBytes = info.SizeInBytes;
+    hd.Properties = up;
+    hd.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+    CHECK(device->CreateHeap(&hd, IID_PPV_ARGS(&cb_heap)));
+    auto place = [&](UINT64 offset, const D3D12_RESOURCE_DESC& desc, ComPtr<ID3D12Resource>& out) {
+      CHECK(device->CreatePlacedResource(cb_heap.Get(), offset, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                         nullptr, IID_PPV_ARGS(&out)));
+    };
+    place(0, cbd, cb);
+    place(0, descs[1], overlap);
+    overlap.Reset();
+    place(page, descs[1], overlap);
+    D3D12_RESOURCE_BARRIER activate{};
+    activate.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+    activate.Aliasing.pResourceAfter = cb.Get();
+    list->ResourceBarrier(1, &activate);
+  } else {
+    CHECK(device->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &cbd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                          IID_PPV_ARGS(&cb)));
+  }
+  void* cb_base = nullptr;
+  CHECK(cb->Map(0, &none, &cb_base));
+  auto* cbp = reinterpret_cast<FrameCB*>(static_cast<BYTE*>(cb_base) + cb_offset);
 
   // ---- readback for capture ----
   D3D12_RESOURCE_DESC bbd = rts[0]->GetDesc();
@@ -524,7 +561,7 @@ int main(int argc, char** argv) {
     list->SetGraphicsRootSignature(root.Get());
     ID3D12DescriptorHeap* heaps[] = {srv_heap.Get()};
     list->SetDescriptorHeaps(1, heaps);
-    list->SetGraphicsRootConstantBufferView(0, cb->GetGPUVirtualAddress() + bi * sizeof(FrameCB));
+    list->SetGraphicsRootConstantBufferView(0, cb->GetGPUVirtualAddress() + cb_offset + bi * sizeof(FrameCB));
     list->SetGraphicsRootDescriptorTable(1, srv_heap->GetGPUDescriptorHandleForHeapStart());
     list->RSSetViewports(1, &vp);
     list->RSSetScissorRects(1, &sr);

@@ -352,7 +352,7 @@ class VDevice : public VBase<ID3D12Device14> {
   // ---- translation ------------------------------------------------------
   void register_va(VResource* r);
   void unregister_va(VResource* r);
-  VResource* resource_at(D3D12_GPU_VIRTUAL_ADDRESS va0);
+  void mark_address_writer(D3D12_GPU_VIRTUAL_ADDRESS va0, int writer);
   D3D12_GPU_VIRTUAL_ADDRESS xlate_va(D3D12_GPU_VIRTUAL_ADDRESS va0, int g);
   void register_heap(VDescHeap* h);
   void unregister_heap(VDescHeap* h);
@@ -527,7 +527,10 @@ class VDevice : public VBase<ID3D12Device14> {
   std::vector<ComPtr<ID3D12Device>> dev_;
   ComPtr<IUnknown> ver_[15][kMaxGpus];
   std::shared_mutex va_mu_, heap_mu_;
-  std::map<UINT64, VResource*> va_map_;
+  std::multimap<UINT64, VResource*> va_map_;
+  UINT64 largest_buffer_ = 0;
+  template <class Visit>
+  void visit_address(D3D12_GPU_VIRTUAL_ADDRESS va0, Visit visit);
   std::map<SIZE_T, VDescHeap*> cpu_map_;
   std::map<UINT64, VDescHeap*> gpu_map_;
   std::mutex upload_mu_;

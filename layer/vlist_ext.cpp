@@ -90,7 +90,13 @@ void VList::WriteBufferImmediate(UINT n, const D3D12_WRITEBUFFERIMMEDIATE_PARAME
                                  const D3D12_WRITEBUFFERIMMEDIATE_MODE* m) {
   if (!n) return;
   has_copy_ = true;
-  for (UINT i = 0; i < n; ++i) note_readback(dev_->resource_at(p[i].Dest));
+  // Keep the address, not a pointer to a possibly short-lived alias.
+  try {
+    for (UINT i = 0; i < n; ++i) immediate_writes.push_back(p[i].Dest);
+  } catch (const std::bad_alloc&) {
+    recording_failed_ = true;
+    return;
+  }
   std::vector<D3D12_WRITEBUFFERIMMEDIATE_MODE> modes;
   if (m && replay_wanted()) modes.assign(m, m + n);
   std::vector<D3D12_WRITEBUFFERIMMEDIATE_PARAMETER> t(p, p + n);

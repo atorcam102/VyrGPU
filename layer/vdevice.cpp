@@ -381,8 +381,11 @@ void VQueue::ExecuteCommandLists(UINT n, ID3D12CommandList* const* lists) {
     q[g]->ExecuteCommandLists(n, physical);
     stats().lists_on[g] += n;
   }
-  for (UINT i = 0; i < n; ++i)
-    for (VResource* r : static_cast<VList*>(lists[i])->readback_writes) r->last_writer_ = writer;
+  for (UINT i = 0; i < n; ++i) {
+    auto* list = static_cast<VList*>(lists[i]);
+    for (VResource* r : list->readback_writes) r->last_writer_ = writer;
+    for (auto va : list->immediate_writes) dev_->mark_address_writer(va, writer);
+  }
   if (afr && copies && mask != dev_->all_gpus()) {
     for (int g = 0; g < dev_->n(); ++g) {
       if (mask & (1u << g)) continue;
@@ -529,31 +532,50 @@ VDevice::~VDevice() {
 }
 
 void VDevice::register_va(VResource* r) {
+  if (!r->va_[0]) return;
   std::unique_lock lk(va_mu_);
-  if (r->va_[0]) va_map_[r->va_[0]] = r;
+  va_map_.emplace(r->va_[0], r);
+  largest_buffer_ = std::max(largest_buffer_, r->desc_.Width);
 }
 void VDevice::unregister_va(VResource* r) {
   std::unique_lock lk(va_mu_);
-  auto it = va_map_.find(r->va_[0]);
-  if (it != va_map_.end() && it->second == r) va_map_.erase(it);
+  auto [first, last] = va_map_.equal_range(r->va_[0]);
+  for (auto it = first; it != last; ++it) {
+    if (it->second != r) continue;
+    va_map_.erase(it);
+    break;
+  }
 }
-VResource* VDevice::resource_at(D3D12_GPU_VIRTUAL_ADDRESS va0) {
+
+// Placed buffers may overlap partially or start at the very same address.
+// Keep the lock across use of the resource, including aliases the caller
+// did not reference directly and can therefore release on another thread.
+template <class Visit>
+void VDevice::visit_address(D3D12_GPU_VIRTUAL_ADDRESS va0, Visit visit) {
   std::shared_lock lk(va_mu_);
   auto it = va_map_.upper_bound(va0);
-  if (it == va_map_.begin()) return nullptr;
-  VResource* r = std::prev(it)->second;
-  return va0 - r->va_[0] < r->desc_.Width ? r : nullptr;
+  while (it != va_map_.begin()) {
+    --it;
+    const UINT64 offset = va0 - it->first;
+    if (offset >= largest_buffer_) break;
+    VResource* r = it->second;
+    if (offset < r->desc_.Width && visit(r, offset)) break;
+  }
+}
+void VDevice::mark_address_writer(D3D12_GPU_VIRTUAL_ADDRESS va0, int writer) {
+  visit_address(va0, [&](VResource* r, UINT64) {
+    if (r->readback_) r->last_writer_ = writer;
+    return false;
+  });
 }
 D3D12_GPU_VIRTUAL_ADDRESS VDevice::xlate_va(D3D12_GPU_VIRTUAL_ADDRESS va0, int g) {
-  if (g == 0 || va0 == 0) return va0;
-  std::shared_lock lk(va_mu_);
-  auto it = va_map_.upper_bound(va0);
-  if (it != va_map_.begin()) {
-    --it;
-    VResource* r = it->second;
-    UINT64 off = va0 - r->va_[0];
-    if (off < r->desc_.Width) return r->va_[g] + off;
-  }
+  if (g == 0 || !va0) return va0;
+  D3D12_GPU_VIRTUAL_ADDRESS translated = 0;
+  visit_address(va0, [&](VResource* r, UINT64 offset) {
+    translated = r->va_[g] + offset;
+    return true;
+  });
+  if (translated) return translated;
   if (logged_unsupported_++ < 10) VLOG("xlate_va: unknown GPU VA 0x%llx", (unsigned long long)va0);
   return va0;
 }
@@ -939,17 +961,6 @@ void VDevice::CopyDescriptors(UINT nd, const D3D12_CPU_DESCRIPTOR_HANDLE* ds, co
 void VDevice::CopyDescriptorsSimple(UINT n, D3D12_CPU_DESCRIPTOR_HANDLE d, D3D12_CPU_DESCRIPTOR_HANDLE s,
                                     D3D12_DESCRIPTOR_HEAP_TYPE t) {
   FOR_G dev_[g]->CopyDescriptorsSimple(n, xlate_cpu(d, g), xlate_cpu(s, g), t);
-}
-
-D3D12_RESOURCE_ALLOCATION_INFO VDevice::GetResourceAllocationInfo(UINT mask, UINT n, const D3D12_RESOURCE_DESC* d) {
-  // Placement must satisfy every GPU: take the maximum size and alignment.
-  D3D12_RESOURCE_ALLOCATION_INFO r = dev_[0]->GetResourceAllocationInfo(mask, n, d);
-  for (int g = 1; g < n_; ++g) {
-    auto o = dev_[g]->GetResourceAllocationInfo(mask, n, d);
-    r.SizeInBytes = std::max(r.SizeInBytes, o.SizeInBytes);
-    r.Alignment = std::max(r.Alignment, o.Alignment);
-  }
-  return r;
 }
 
 D3D12_HEAP_PROPERTIES VDevice::GetCustomHeapProperties(UINT mask, D3D12_HEAP_TYPE t) {

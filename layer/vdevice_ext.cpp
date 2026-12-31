@@ -356,26 +356,44 @@ HRESULT VDevice::CreateReservedResource1(const D3D12_RESOURCE_DESC*, D3D12_RESOU
   return DXGI_ERROR_UNSUPPORTED;
 }
 
-// Allocation info must satisfy every GPU: answer with the GPU that needs most.
-template <class F>
-static D3D12_RESOURCE_ALLOCATION_INFO max_alloc_info(int n, D3D12_RESOURCE_ALLOCATION_INFO1* out, UINT count, F query) {
-  D3D12_RESOURCE_ALLOCATION_INFO best{};
-  std::vector<D3D12_RESOURCE_ALLOCATION_INFO1> tmp(count);
-  for (int g = 0; g < n; ++g) {
-    auto r = query(g, out ? tmp.data() : nullptr);
-    if (g == 0 || r.SizeInBytes > best.SizeInBytes || r.Alignment > best.Alignment) {
-      best.SizeInBytes = std::max(best.SizeInBytes, r.SizeInBytes);
-      best.Alignment = std::max(best.Alignment, r.Alignment);
-      if (out) std::copy(tmp.begin(), tmp.end(), out);
+// Different resources in the same request can be largest on different
+// GPUs. Pack the per-resource maxima in input order, including tail padding.
+// This also gives callers that omit the optional output array the same size.
+template <class Desc, class Query>
+static D3D12_RESOURCE_ALLOCATION_INFO allocation_layout(int members, UINT count, const Desc* descriptions,
+                                                        D3D12_RESOURCE_ALLOCATION_INFO1* out, Query query) {
+  if (!count || !descriptions) return {UINT64_MAX, 0};
+  UINT64 end = 0, alignment = 1;
+  for (UINT i = 0; i < count; ++i) {
+    UINT64 size = 0, align = 1;
+    for (int g = 0; g < members; ++g) {
+      auto r = query(g, i);
+      if (r.SizeInBytes == UINT64_MAX || !r.Alignment || (r.Alignment & (r.Alignment - 1)))
+        return {UINT64_MAX, r.Alignment};
+      size = std::max(size, r.SizeInBytes);
+      align = std::max(align, r.Alignment);
     }
+    alignment = std::max(alignment, align);
+    if (end > UINT64_MAX - (align - 1)) return {UINT64_MAX, alignment};
+    UINT64 offset = (end + (align - 1)) & ~(align - 1);
+    if (size > UINT64_MAX - offset) return {UINT64_MAX, alignment};
+    if (out) out[i] = {offset, align, size};
+    end = offset + size;
   }
-  return best;
+  if (end > UINT64_MAX - (alignment - 1)) return {UINT64_MAX, alignment};
+  return {(end + (alignment - 1)) & ~(alignment - 1), alignment};
+}
+
+D3D12_RESOURCE_ALLOCATION_INFO VDevice::GetResourceAllocationInfo(UINT mask, UINT n, const D3D12_RESOURCE_DESC* d) {
+  return allocation_layout(n_, n, d, nullptr, [&](int g, UINT i) {
+    return dev_[g]->GetResourceAllocationInfo(mask, 1, d + i);
+  });
 }
 
 D3D12_RESOURCE_ALLOCATION_INFO VDevice::GetResourceAllocationInfo1(UINT mask, UINT n, const D3D12_RESOURCE_DESC* d,
                                                                    D3D12_RESOURCE_ALLOCATION_INFO1* info) {
-  return max_alloc_info(n_, info, n, [&](int g, D3D12_RESOURCE_ALLOCATION_INFO1* i) {
-    return dv<ID3D12Device4>(4, g)->GetResourceAllocationInfo1(mask, n, d, i);
+  return allocation_layout(n_, n, d, info, [&](int g, UINT i) {
+    return dv<ID3D12Device4>(4, g)->GetResourceAllocationInfo1(mask, 1, d + i, nullptr);
   });
 }
 
@@ -435,8 +453,8 @@ HRESULT VDevice::CreateProtectedResourceSession1(const D3D12_PROTECTED_RESOURCE_
 // ---- ID3D12Device8 --------------------------------------------------------
 D3D12_RESOURCE_ALLOCATION_INFO VDevice::GetResourceAllocationInfo2(UINT mask, UINT n, const D3D12_RESOURCE_DESC1* d,
                                                                    D3D12_RESOURCE_ALLOCATION_INFO1* info) {
-  return max_alloc_info(n_, info, n, [&](int g, D3D12_RESOURCE_ALLOCATION_INFO1* i) {
-    return dv<ID3D12Device8>(8, g)->GetResourceAllocationInfo2(mask, n, d, i);
+  return allocation_layout(n_, n, d, info, [&](int g, UINT i) {
+    return dv<ID3D12Device8>(8, g)->GetResourceAllocationInfo2(mask, 1, d + i, nullptr);
   });
 }
 
@@ -545,8 +563,9 @@ void VDevice::CreateSampler2(const D3D12_SAMPLER_DESC2* d, D3D12_CPU_DESCRIPTOR_
 D3D12_RESOURCE_ALLOCATION_INFO VDevice::GetResourceAllocationInfo3(UINT mask, UINT n, const D3D12_RESOURCE_DESC1* d,
                                                                    const UINT32* nf, const DXGI_FORMAT* const* fmts,
                                                                    D3D12_RESOURCE_ALLOCATION_INFO1* info) {
-  return max_alloc_info(n_, info, n, [&](int g, D3D12_RESOURCE_ALLOCATION_INFO1* i) {
-    return dv<ID3D12Device12>(12, g)->GetResourceAllocationInfo3(mask, n, d, nf, fmts, i);
+  return allocation_layout(n_, n, d, info, [&](int g, UINT i) {
+    return dv<ID3D12Device12>(12, g)->GetResourceAllocationInfo3(mask, 1, d + i, nf ? nf + i : nullptr,
+                                                                fmts ? fmts + i : nullptr, nullptr);
   });
 }
 

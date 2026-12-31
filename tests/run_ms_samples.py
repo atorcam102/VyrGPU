@@ -87,6 +87,7 @@ def main():
             passed = False
             continue
         hashes = {}
+        reference = None
         for name, env in configs:
             d = os.path.join(WORK, name, s)
             shutil.rmtree(d, ignore_errors=True)
@@ -111,6 +112,13 @@ def main():
                     error = "native run loaded the layer"
             else:
                 error = check_presented(r.get("vyrgpu_stats", {}), env, a.capture, d)
+                if not error:
+                    with open(os.path.join(d, "vyrgpu_capture.bmp"), "rb") as bmp:
+                        image = bmp.read()
+                    if reference is None:
+                        reference = image
+                    elif reference != image:
+                        error = "presented pixels differ from the primary BMP"
                 if not error:
                     hashes[name] = r["vyrgpu_stats"]["capture"]["image_hash"]
             r["error"] = error

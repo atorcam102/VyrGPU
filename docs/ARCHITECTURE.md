@@ -113,6 +113,13 @@ incompatible producers or move unrelated rendering to another GPU stops
 the queue. This requires submitting the producer before the resolve, even
 when the application uses separate queues.
 
+Placed resources may overlap and several buffers can share a starting
+address. The address map keeps every live alias and looks for a containing
+range. Immediate writes record addresses and mark the live readback aliases
+at submission time. Allocation queries take the largest size and alignment
+per resource across GPUs before computing offsets and final heap padding.
+This requires a query per resource and GPU for multi-resource requests.
+
 Data that one GPU *renders* and a later frame reads (temporal history) is not
 transferred yet.
 
