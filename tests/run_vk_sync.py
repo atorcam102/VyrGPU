@@ -30,7 +30,7 @@ def render(folder, gpu=None):
     print(output, end="")
     run.check_returncode()
     expected = gpu or "VyrGPU Virtual Graphics Adapter"
-    if f"GPU: {expected}" not in output.splitlines() or "Fence and timeline semaphore checks passed" not in output:
+    if f"GPU: {expected}" not in output.splitlines() or "Queue, fence, event and timeline checks passed" not in output:
         raise SystemExit(f"Missing sync checks or unexpected adapter (wanted {expected})")
     hashes = re.search(r"last frame hash ([0-9a-f]{16}); run hash ([0-9a-f]{16})", output)
     if not hashes:
@@ -39,6 +39,8 @@ def render(folder, gpu=None):
 
 
 def twin_hashes(log, index):
+    if f"GPU0 and GPU{index} identical (244 bytes, hash " not in log:
+        raise SystemExit(f"GPU{index}: missing or incorrect partial buffer readback")
     # Only the frame readbacks have this size. The staging and uniform
     # buffers are also mapped but do not contain rendered pixels.
     size = 256 * 256 * 4
@@ -67,9 +69,12 @@ def main():
             if path.exists():
                 log = path.read_text(encoding="utf-8", errors="replace")
                 shutil.copy2(path, BUILD / "vk_sync.log")
-        if "stage 2 (VYR_MODE=broadcast)" not in log:
+        stage = re.search(r"application device on GPU0, (\d+) shadow device\(s\).*stage 2 \(VYR_MODE=broadcast\)", log)
+        if not stage:
             raise SystemExit("No mirrored device. Check that the shim loaded and both GPUs are available")
         members = re.findall(r"physical GPU \d+: (.+?) \(\d+ MiB\)", log)
+        if int(stage.group(1)) != len(members) - 1:
+            raise SystemExit("Some listed GPUs have no shadow device")
         if len(set(members)) < 2 or len(set(members)) != len(members):
             raise SystemExit("Native comparison needs distinct GPU names")
         if "no twin" in log or "failed" in log:

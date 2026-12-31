@@ -1,4 +1,7 @@
-// Deterministic unit checks for wait aggregation. No Vulkan loader or GPU.
+// Deterministic checks for Vulkan mirror helpers.
+#define VK_NO_PROTOTYPES
+#include "vk_descriptors.h"
+#include "vk_queues.h"
 #include "vk_wait.h"
 
 #include <cstdio>
@@ -18,7 +21,67 @@ static void require(bool ok, const char* what) {
   }
 }
 
+static void check_families() {
+  VkQueueFamilyProperties graphics{}, compute{}, transfer{};
+  graphics.queueFlags = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+  compute.queueFlags = VK_QUEUE_COMPUTE_BIT;
+  transfer.queueFlags = VK_QUEUE_TRANSFER_BIT;
+  graphics.queueCount = compute.queueCount = transfer.queueCount = 1;
+  VkDeviceQueueCreateInfo queues[2]{};
+  queues[0].queueCount = queues[1].queueCount = 1;
+  queues[1].queueFamilyIndex = 1;
+  VkDeviceCreateInfo ci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, nullptr, 0, 2, queues};
+  auto map = vyrvk::match_families({transfer, graphics}, {graphics, compute}, ci);
+  require(map == std::vector<uint32_t>{1, 0}, "keep distinct queues when a transfer family is missing");
+  map = vyrvk::match_families({transfer, graphics}, {graphics, transfer}, ci);
+  require(map == std::vector<uint32_t>{1, 0}, "prefer exact family capabilities");
+  require(vyrvk::match_families({transfer, graphics}, {graphics}, ci).empty(), "reject queue aliasing");
+  ci.queueCreateInfoCount = 1;
+  auto large = graphics;
+  large.queueCount = queues[0].queueCount = 65;
+  require(vyrvk::match_families({large}, {graphics}, ci).empty(), "do not clamp queue indices");
+  require(vyrvk::match_families({large}, {large}, ci).size() == 1, "preserve all requested queues");
+  queues[0].flags = VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT;
+  require(vyrvk::match_families({large}, {large}, ci).empty(), "protected queue needs a protected family");
+
+  const uint32_t shared[] = {0, 1, 2, 3};
+  uint32_t scratch[4];
+  const uint32_t* families = shared;
+  auto mode = VK_SHARING_MODE_CONCURRENT;
+  uint32_t count = 4;
+  vyrvk::translate_sharing({2, 2, UINT32_MAX, 0}, mode, count, families, scratch);
+  require(mode == VK_SHARING_MODE_CONCURRENT && count == 2 && families[0] == 2 && families[1] == 0,
+          "keep only distinct member families");
+  families = shared;
+  count = 3;
+  vyrvk::translate_sharing({2, 2, UINT32_MAX}, mode, count, families, scratch);
+  require(mode == VK_SHARING_MODE_EXCLUSIVE && !count && !families, "one member family needs no sharing list");
+}
+
+static void check_templates() {
+  vyrvk::TemplateLayout layout;
+  VkDescriptorUpdateTemplateEntry texel{0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 0, 0};
+  require(layout.append(texel) && layout.bytes == sizeof(VkBufferView), "only one handle in a texel entry");
+  texel.descriptorCount = 3;
+  require(layout.append(texel) && layout.sources[1].stride == 0 &&
+              layout.entries[1].offset == sizeof(VkBufferView) && layout.entries[1].stride == sizeof(VkBufferView),
+          "reuse the input without translating an already translated handle");
+  VkDescriptorUpdateTemplateEntry block{1, 0, 4, VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, 64, SIZE_MAX};
+  require(layout.append(block) && layout.sources.back().stride == 1, "inline data ignores stride");
+  VkDescriptorUpdateTemplateEntry buffer{2, 0, 2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256, 64};
+  require(layout.append(buffer) && layout.entries.back().offset % alignof(VkDescriptorBufferInfo) == 0 &&
+              layout.entries.back().stride == sizeof(VkDescriptorBufferInfo),
+          "align each compact array while preserving the original stride");
+  buffer.offset = SIZE_MAX - 1;
+  require(!layout.append(buffer), "reject an overflowing descriptor offset");
+  buffer.offset = 0;
+  buffer.stride = SIZE_MAX;
+  require(!layout.append(buffer), "reject an overflowing descriptor stride");
+}
+
 int main() {
+  check_families();
+  check_templates();
   // GPU0 finished A and GPU1 finished B. Neither logical object is ready.
   bool ready[2][2] = {{true, false}, {false, true}};
   auto poll = [&](int g, uint32_t i, uint32_t count, uint64_t ns) {
