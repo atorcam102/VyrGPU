@@ -74,6 +74,8 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 
 ## Phase 5 – Bottleneck evaluation ✅
 - ✅ `vyr_model`: link table, compute projections, AFR projections, overhead decomposition
+- ⏳ Run `tests/run_model_checks.py` on copies of the recorded reports.
+  Recheck both transfer directions, guarded work coverage and link selection on idle GPUs.
 - ✅ Final numbers from the idle re-run (`pcie_model.json`): x4 link would turn host-fed compute from 1.00× into 1.19–1.24×
 
 ## Hardware-dependent items
