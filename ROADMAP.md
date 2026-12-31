@@ -55,6 +55,8 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ✅ Native-mode frame counting for engines that create swap chains through `adapter->GetParent()`
 - ✅ Second engine: an Unreal Engine 5 game (Terroro, launched with `-dx12`) runs on "VyrGPU Virtual Graphics Adapter"; the RTX 2060 renders its frames correctly in AFR (menu, 1800 / 600 frames at 60 fps). An earlier note said UE5 bypasses the app-local `d3d12.dll`: wrong, the game starts in D3D11 by default
 - ✅ AFR data consistency: data-only submissions run on every GPU; copies and barriers of mixed lists are replayed on the other GPUs
+- ⏳ Validate D3D12 queue ordering, large batches, fence groups and isolated readbacks with
+  `dx12_spin --queue-checks` on two GPUs. Compare both the application and presented images with native rendering.
 - ✅ `vyr_manager`: GPU detection, Steam/Epic scan (engine, graphics APIs, anti-cheat), per-application enable/disable with a file manifest; layer settings from `vyrgpu.ini`
 - ⏳ GPU-bound Unreal scene and gameplay measurement
 - ⏳ `vyr_manager` GUI and installer package; Blender Cycles and AI runtime configuration (multi-GPU natively supported there)

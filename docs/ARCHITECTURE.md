@@ -76,6 +76,19 @@ timestamps (1 frame in 8 after warm-up), shares proportional to throughput,
 error-diffusion pacing, and hill climbing of the secondary share on the
 measured present rate.
 
+Queue submission preserves the entire application batch. A queue lock keeps
+its physical submissions, data replay, waits and signals in order. A failure
+inside `ExecuteCommandLists` stops that queue. Its next wait, signal or
+present returns the failure, since the original call has no return value.
+The dedicated GPU0 presentation queue waits for earlier GPU0 rendering.
+Each staging slot is reusable only after a fence on that presentation queue
+confirms consumption. Failed presentation does not advance the AFR schedule.
+
+An application fence is complete once every physical copy reaches its
+target. A wait for any of several fences requires one such complete group.
+The asynchronous waiter retires signaled events and owns a duplicate of the
+caller's event handle. A null handle requests a blocking wait.
+
 Data consistency in AFR: after the first present, a command list normally
 runs only on its frame's GPU. Applications also upload data that later
 frames reuse, sometimes in the same lists as their draws. Two rules keep
@@ -85,6 +98,12 @@ every GPU's copy of that data current:
 - for a list that mixes both, the other GPUs replay its copies and barriers,
   translated per GPU when the list was recorded, on the same physical queue
   before the application's next fence signal.
+
+Mixed replay includes atomic buffer copies and immediate buffer writes.
+For a separate readback submission in the same frame, `Map` reads the
+rendering GPU's bytes even when every GPU ran the copy. Upload buffers
+require successful mappings on all members. Dirty-page collection and
+replication are serialized between unmap and submission.
 
 Data that one GPU *renders* and a later frame reads (temporal history) is not
 transferred yet.

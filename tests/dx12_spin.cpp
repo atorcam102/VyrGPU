@@ -10,7 +10,10 @@
 // pixel by pixel.
 //
 // Usage: dx12_spin [--frames N] [--capture F] [--load ITER] [--instances N]
-//                  [--latency L] [--out file.bmp] [--hidden] [--modern]
+//                  [--latency L] [--out file.bmp] [--hidden] [--modern] [--queue-checks]
+//
+// --queue-checks verifies a batch larger than 64 command lists, multiple
+// fence waits and an isolated copy submission for frame capture.
 //
 // --modern uses the newer API surface instead of the D3D12 1.0 calls:
 // ID3D12Device2::CreatePipelineState (pipeline state stream),
@@ -80,9 +83,57 @@ static void rotation(float a, float* m) {
   for (int i = 0; i < 16; ++i) m[i] = r[i];
 }
 
+static void check_queue(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* src,
+                        ID3D12Resource* dst, HANDLE event) {
+  auto require = [](bool ok, const char* message) {
+    if (!ok) {
+      std::fprintf(stderr, "Queue check failed: %s\n", message);
+      std::exit(1);
+    }
+  };
+  constexpr UINT count = 65;
+  ComPtr<ID3D12CommandAllocator> allocator;
+  CHECK(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+  ComPtr<ID3D12GraphicsCommandList> recorded[count];
+  ID3D12CommandList* batch[count];
+  for (UINT i = 0; i < count; ++i) {
+    CHECK(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+                                    IID_PPV_ARGS(&recorded[i])));
+    recorded[i]->CopyBufferRegion(dst, i * sizeof(UINT), src, i * sizeof(UINT), sizeof(UINT));
+    CHECK(recorded[i]->Close());
+    batch[i] = recorded[i].Get();
+  }
+  ComPtr<ID3D12Device1> device1;
+  CHECK(device->QueryInterface(IID_PPV_ARGS(&device1)));
+  ComPtr<ID3D12Fence> a, b;
+  CHECK(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&a)));
+  CHECK(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&b)));
+  ID3D12Fence* fences[] = {a.Get(), b.Get()};
+  UINT64 values[] = {1, 2};
+  CHECK(device1->SetEventOnMultipleFenceCompletion(fences, values, 2, D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY, event));
+  require(WaitForSingleObject(event, 0) == WAIT_TIMEOUT, "neither fence was signaled");
+  queue->ExecuteCommandLists(count, batch);
+  CHECK(queue->Signal(b.Get(), values[1]));
+  require(WaitForSingleObject(event, 10000) == WAIT_OBJECT_0, "wait-any on second fence");
+  CHECK(device1->SetEventOnMultipleFenceCompletion(fences, values, 2, D3D12_MULTIPLE_FENCE_WAIT_FLAG_ALL, event));
+  require(WaitForSingleObject(event, 0) == WAIT_TIMEOUT, "wait-all completed with a pending fence");
+  CHECK(queue->Signal(a.Get(), values[0]));
+  require(WaitForSingleObject(event, 10000) == WAIT_OBJECT_0, "wait-all");
+  CHECK(device->GetDeviceRemovedReason());
+  D3D12_RANGE read{0, sizeof(UINT) * count}, none{0, 0};
+  void* mapped = nullptr;
+  CHECK(dst->Map(0, &read, &mapped));
+  const auto* data = static_cast<const UINT*>(mapped);
+  // The first row of the staging texture is known, including the last copy.
+  for (UINT i = 0; i < count; ++i)
+    require(data[i] == ((i / 32) & 1 ? 0xFF20A0F0u : 0xFFF0F0F0u), "incomplete command list batch");
+  dst->Unmap(0, &none);
+  std::printf("Queue batch and fence checks passed\n");
+}
+
 int main(int argc, char** argv) {
   UINT frames = 600, capture = 300, load = 0, instances = 1, latency = 3, W = 1280, H = 720;
-  bool hidden = false, modern = false, device_factory = false;
+  bool hidden = false, modern = false, device_factory = false, queue_checks = false;
   std::string out = "dx12_spin_capture.bmp";
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -96,6 +147,7 @@ int main(int argc, char** argv) {
     else if (a == "--hidden") hidden = true;
     else if (a == "--modern") modern = true;
     else if (a == "--device-factory") device_factory = true;
+    else if (a == "--queue-checks") queue_checks = true;
   }
   const UINT kFrames = latency;  // frames in flight == back buffers
 
@@ -412,15 +464,28 @@ int main(int argc, char** argv) {
   ComPtr<ID3D12Fence> fence;
   CHECK(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
   HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  if (!ev) CHECK(HRESULT_FROM_WIN32(GetLastError()));
+  auto wait_frame = [&](UINT64 value) {
+    UINT64 done = fence->GetCompletedValue();
+    if (done == UINT64_MAX) CHECK(device->GetDeviceRemovedReason());
+    if (done >= value) return;
+    CHECK(fence->SetEventOnCompletion(value, ev));
+    DWORD status = WaitForSingleObject(ev, queue_checks ? 30000 : INFINITE);
+    if (status == WAIT_FAILED) CHECK(HRESULT_FROM_WIN32(GetLastError()));
+    if (status != WAIT_OBJECT_0) CHECK(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    done = fence->GetCompletedValue();
+    if (done == UINT64_MAX) CHECK(device->GetDeviceRemovedReason());
+    if (done < value) CHECK(E_FAIL);
+  };
   std::vector<UINT64> fv(kFrames, 0);
   UINT64 next = 1;
   CHECK(list->Close());
   ID3D12CommandList* lists[] = {list.Get()};
   queue->ExecuteCommandLists(1, lists);
   CHECK(queue->Signal(fence.Get(), next));
-  CHECK(fence->SetEventOnCompletion(next, ev));
-  WaitForSingleObject(ev, INFINITE);
+  wait_frame(next);
   ++next;
+  if (queue_checks) check_queue(device.Get(), queue.Get(), tex_up.Get(), readback.Get(), ev);
 
   D3D12_VIEWPORT vp{0, 0, float(W), float(H), 0, 1};
   D3D12_RECT sr{0, 0, LONG(W), LONG(H)};
@@ -435,10 +500,7 @@ int main(int argc, char** argv) {
     }
     if (f == 30) tw = std::chrono::steady_clock::now();  // skip warm-up frames for timing
     UINT bi = swap->GetCurrentBackBufferIndex();
-    if (fence->GetCompletedValue() < fv[bi]) {
-      CHECK(fence->SetEventOnCompletion(fv[bi], ev));
-      WaitForSingleObject(ev, INFINITE);
-    }
+    wait_frame(fv[bi]);
     FrameCB& c = cbp[bi];
     rotation(float(f) * 0.02f, c.mvp);
     c.tint[0] = 0.6f + 0.4f * std::sin(f * 0.05f);
@@ -477,7 +539,17 @@ int main(int argc, char** argv) {
     if (modern) list4->EndRenderPass();
     bool cap = f == capture;
     if (cap) {
-      transition(rts[bi].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+      if (queue_checks) {
+        // A separate data-only submission has to read from the same GPU
+        // as the draw. Leave all back buffers in PRESENT between batches.
+        transition(rts[bi].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+        CHECK(list->Close());
+        queue->ExecuteCommandLists(1, lists);
+        CHECK(list->Reset(allocs[bi].Get(), nullptr));
+        transition(rts[bi].Get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
+      } else {
+        transition(rts[bi].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+      }
       D3D12_TEXTURE_COPY_LOCATION cd{readback.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
       cd.PlacedFootprint = cfp;
       D3D12_TEXTURE_COPY_LOCATION cs{rts[bi].Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
@@ -493,8 +565,7 @@ int main(int argc, char** argv) {
     fv[bi] = next;
     CHECK(queue->Signal(fence.Get(), next++));
     if (cap) {
-      CHECK(fence->SetEventOnCompletion(fv[bi], ev));
-      WaitForSingleObject(ev, INFINITE);
+      wait_frame(fv[bi]);
       BYTE* m = nullptr;
       D3D12_RANGE r{0, SIZE_T(ctotal)};
       CHECK(readback->Map(0, &r, reinterpret_cast<void**>(&m)));
@@ -510,26 +581,27 @@ int main(int argc, char** argv) {
       D3D12_RANGE wr{0, 0};
       readback->Unmap(0, &wr);
       FILE* fo = fopen(out.c_str(), "wb");
-      if (fo) {
-        BITMAPFILEHEADER bh{0x4D42, DWORD(54 + img.size()), 0, 0, 54};
-        BITMAPINFOHEADER bi2{40, LONG(W), LONG(H), 1, 32, BI_RGB, DWORD(img.size()), 0, 0, 0, 0};
-        fwrite(&bh, sizeof(bh), 1, fo);
-        fwrite(&bi2, sizeof(bi2), 1, fo);
-        fwrite(img.data(), 1, img.size(), fo);
-        fclose(fo);
+      BITMAPFILEHEADER bh{0x4D42, DWORD(54 + img.size()), 0, 0, 54};
+      BITMAPINFOHEADER bi2{40, LONG(W), LONG(H), 1, 32, BI_RGB, DWORD(img.size()), 0, 0, 0, 0};
+      bool written = fo && fwrite(&bh, sizeof(bh), 1, fo) == 1 && fwrite(&bi2, sizeof(bi2), 1, fo) == 1 &&
+                     fwrite(img.data(), 1, img.size(), fo) == img.size();
+      if (fo && fclose(fo) != 0) written = false;
+      if (!written) {
+        std::fprintf(stderr, "Could not save capture to %s\n", out.c_str());
+        std::exit(1);
       }
       std::printf("Captured frame %u -> %s  (image hash %016llx)\n", f, out.c_str(), sum);
       captured = true;
     }
   }
   CHECK(queue->Signal(fence.Get(), next));
-  CHECK(fence->SetEventOnCompletion(next, ev));
-  WaitForSingleObject(ev, INFINITE);
+  wait_frame(next);
   auto t1 = std::chrono::steady_clock::now();
   double secs = std::chrono::duration<double>(t1 - tw).count();
   UINT timed = frames > 30 ? frames - 30 : frames;
   std::printf("Rendered %u frames, %.1f fps (%.3f ms/frame) excluding 30 warm-up frames%s\n", frames, timed / secs,
               1e3 * secs / timed, captured ? "" : " [no capture]");
+  CloseHandle(ev);
   DestroyWindow(hwnd);
   return 0;
 }
