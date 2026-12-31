@@ -3,6 +3,7 @@
 // host synchronisation, mapped memory, memory requirements, swapchains and
 // descriptor update templates.
 #include "vk_mirror.h"
+#include "vk_wait.h"
 
 #include <algorithm>
 #include <cstdarg>
@@ -290,6 +291,94 @@ static void combine2(Dev* d, int g, VkMemoryRequirements2* r, const VkMemoryRequ
     }
 }
 
+template <class Submit, class Fn, class Translate>
+static VkResult submit_mirrored(Dev* d, Fn fn, Translate translate, VkQueue queue, uint32_t n,
+                                const Submit* submits, VkFence fence) {
+  if (d->mirror) sync_mapped(d);
+  VkResult r = (d->fn[0].*fn)(queue, n, submits, fence);
+  if (r != VK_SUCCESS || !d->mirror) return r;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    VkQueue q = c.h(queue);
+    VkFence f = c.h(fence);
+    if (!q || (fence && !f)) {
+      vlog("missing queue or fence on GPU%d after submission to GPU0", g);
+      return VK_ERROR_DEVICE_LOST;
+    }
+    VkResult rg = (d->fn[g].*fn)(q, n, translate(c, submits, n), f);
+    if (rg != VK_SUCCESS) {
+      // GPU0 may already have modified resources. Retrying the same submit
+      // as if nothing happened is unsafe, and its twin fence may never fire.
+      vlog("submission failed on GPU%d after submission to GPU0: %d", g, rg);
+      return VK_ERROR_DEVICE_LOST;
+    }
+  }
+  return VK_SUCCESS;
+}
+
+// Translate once per call, outside the retry loop. A failed twin creation
+// must never turn into a driver wait on a null handle.
+template <class T>
+static bool wait_handles(Dev* d, uint32_t count, const T* handles, const T** per_gpu) {
+  per_gpu[0] = handles;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    per_gpu[g] = c.harr(handles, count);
+    for (uint32_t i = 0; i < count; ++i)
+      if (!per_gpu[g][i]) return false;
+  }
+  return true;
+}
+
+static VkResult wait_semaphores(Dev* d, PFN_vkWaitSemaphores VkFns::*fn, const VkSemaphoreWaitInfo* info,
+                                uint64_t timeout) {
+  WaitBudget budget{timeout};
+  ArenaScope as;
+  const VkSemaphore* handles[kMaxGpus];
+  if (!wait_handles(d, info->semaphoreCount, info->pSemaphores, handles)) return VK_ERROR_DEVICE_LOST;
+  bool all = !(info->flags & VK_SEMAPHORE_WAIT_ANY_BIT);
+  return wait_mirrored(d->n, info->semaphoreCount, all, budget, [&](int g, uint32_t first, uint32_t n, uint64_t ns) {
+    VkSemaphoreWaitInfo subset = *info;
+    subset.semaphoreCount = n;
+    subset.pSemaphores = handles[g] + first;
+    subset.pValues = info->pValues + first;
+    return (d->fn[g].*fn)(d->dev[g], &subset, ns);
+  });
+}
+
+static VkResult semaphore_counter(Dev* d, PFN_vkGetSemaphoreCounterValue VkFns::*fn, VkSemaphore semaphore,
+                                  uint64_t* value) {
+  uint64_t common = UINT64_MAX;
+  for (int g = 0; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    VkSemaphore handle = g ? c.h(semaphore) : semaphore;
+    if (!handle) return VK_ERROR_DEVICE_LOST;
+    uint64_t current;
+    VkResult r = (d->fn[g].*fn)(d->dev[g], handle, &current);
+    if (r != VK_SUCCESS) return r;
+    common = std::min(common, current);
+  }
+  *value = common;
+  return VK_SUCCESS;
+}
+
+static VkResult signal_semaphore(Dev* d, PFN_vkSignalSemaphore VkFns::*fn, const VkSemaphoreSignalInfo* info) {
+  ArenaScope as;
+  for (int g = 0; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    const auto* signal = g ? x_VkSemaphoreSignalInfo(c, info, 1) : info;
+    if (!signal->semaphore) return VK_ERROR_DEVICE_LOST;
+    VkResult r = (d->fn[g].*fn)(d->dev[g], signal);
+    if (r != VK_SUCCESS) {
+      if (!g) return r;
+      vlog("timeline signal failed on GPU%d after signaling GPU0: %d", g, r);
+      return VK_ERROR_DEVICE_LOST;
+    }
+  }
+  return VK_SUCCESS;
+}
+
 }  // namespace vyrvk
 
 using namespace vyrvk;
@@ -339,51 +428,32 @@ VKAPI_ATTR void VKAPI_CALL Vyr_vkGetDeviceQueue2(VkDevice device, const VkDevice
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueueSubmit(VkQueue queue, uint32_t n, const VkSubmitInfo* s, VkFence fence) {
   Dev* d = dev_of(queue);
   if (!d) return FB(vkQueueSubmit)(queue, n, s, fence);
-  if (d->mirror) sync_mapped(d);
-  VkResult r = d->fn[0].vkQueueSubmit(queue, n, s, fence);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkQueue qg = c.h(queue);
-    if (!qg) continue;
-    VkResult rg = d->fn[g].vkQueueSubmit(qg, n, x_VkSubmitInfo(c, s, n), c.h(fence));
-    if (rg < 0) vlog("vkQueueSubmit failed on GPU%d: %d", g, rg);
-  }
-  return r;
+  return submit_mirrored(d, &VkFns::vkQueueSubmit, x_VkSubmitInfo, queue, n, s, fence);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueueSubmit2(VkQueue queue, uint32_t n, const VkSubmitInfo2* s, VkFence fence) {
   Dev* d = dev_of(queue);
   if (!d) return FB(vkQueueSubmit2)(queue, n, s, fence);
-  if (d->mirror) sync_mapped(d);
-  VkResult r = d->fn[0].vkQueueSubmit2(queue, n, s, fence);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkQueue qg = c.h(queue);
-    if (!qg) continue;
-    VkResult rg = d->fn[g].vkQueueSubmit2(qg, n, x_VkSubmitInfo2(c, s, n), c.h(fence));
-    if (rg < 0) vlog("vkQueueSubmit2 failed on GPU%d: %d", g, rg);
-  }
-  return r;
+  return submit_mirrored(d, &VkFns::vkQueueSubmit2, x_VkSubmitInfo2, queue, n, s, fence);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueueSubmit2KHR(VkQueue queue, uint32_t n, const VkSubmitInfo2* s, VkFence fence) {
+  Dev* d = dev_of(queue);
+  if (!d) return FB(vkQueueSubmit2KHR)(queue, n, s, fence);
+  return submit_mirrored(d, &VkFns::vkQueueSubmit2KHR, x_VkSubmitInfo2, queue, n, s, fence);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkWaitForFences(VkDevice device, uint32_t n, const VkFence* f, VkBool32 all,
                                                    uint64_t timeout) {
   Dev* d = dev_of(device);
-  if (!d) return FB(vkWaitForFences)(device, n, f, all,
-                                                                                                    timeout);
-  VkResult r = d->fn[0].vkWaitForFences(device, n, f, all, timeout);
-  if (r != VK_SUCCESS || !d->mirror) return r;
+  if (!d) return FB(vkWaitForFences)(device, n, f, all, timeout);
+  WaitBudget budget{timeout};
   ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkResult rg = d->fn[g].vkWaitForFences(d->dev[g], n, c.harr(f, n), all, timeout);
-    if (rg != VK_SUCCESS) return rg;
-  }
-  return r;
+  const VkFence* handles[kMaxGpus];
+  if (!wait_handles(d, n, f, handles)) return VK_ERROR_DEVICE_LOST;
+  return wait_mirrored(d->n, n, all != VK_FALSE, budget, [&](int g, uint32_t first, uint32_t count, uint64_t ns) {
+    return d->fn[g].vkWaitForFences(d->dev[g], count, handles[g] + first, all, ns);
+  });
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetFenceStatus(VkDevice device, VkFence fence) {
@@ -393,7 +463,9 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetFenceStatus(VkDevice device, VkFence fen
   if (r != VK_SUCCESS || !d->mirror) return r;
   for (int g = 1; g < d->n; ++g) {
     Ctx c{d, g, &arena()};
-    VkResult rg = d->fn[g].vkGetFenceStatus(d->dev[g], c.h(fence));
+    VkFence twin = c.h(fence);
+    if (!twin) return VK_ERROR_DEVICE_LOST;
+    VkResult rg = d->fn[g].vkGetFenceStatus(d->dev[g], twin);
     if (rg != VK_SUCCESS) return rg;
   }
   return r;
@@ -401,17 +473,40 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetFenceStatus(VkDevice device, VkFence fen
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkWaitSemaphores(VkDevice device, const VkSemaphoreWaitInfo* info, uint64_t timeout) {
   Dev* d = dev_of(device);
-  if (!d) return FB(vkWaitSemaphores)(device, info,
-                                                                                                      timeout);
-  VkResult r = d->fn[0].vkWaitSemaphores(device, info, timeout);
-  if (r != VK_SUCCESS || !d->mirror) return r;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkResult rg = d->fn[g].vkWaitSemaphores(d->dev[g], x_VkSemaphoreWaitInfo(c, info, 1), timeout);
-    if (rg != VK_SUCCESS) return rg;
-  }
-  return r;
+  if (!d) return FB(vkWaitSemaphores)(device, info, timeout);
+  return wait_semaphores(d, &VkFns::vkWaitSemaphores, info, timeout);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkWaitSemaphoresKHR(VkDevice device, const VkSemaphoreWaitInfo* info,
+                                                       uint64_t timeout) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkWaitSemaphoresKHR)(device, info, timeout);
+  return wait_semaphores(d, &VkFns::vkWaitSemaphoresKHR, info, timeout);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetSemaphoreCounterValue(VkDevice device, VkSemaphore semaphore, uint64_t* value) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkGetSemaphoreCounterValue)(device, semaphore, value);
+  return semaphore_counter(d, &VkFns::vkGetSemaphoreCounterValue, semaphore, value);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetSemaphoreCounterValueKHR(VkDevice device, VkSemaphore semaphore,
+                                                                 uint64_t* value) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkGetSemaphoreCounterValueKHR)(device, semaphore, value);
+  return semaphore_counter(d, &VkFns::vkGetSemaphoreCounterValueKHR, semaphore, value);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkSignalSemaphore(VkDevice device, const VkSemaphoreSignalInfo* info) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkSignalSemaphore)(device, info);
+  return signal_semaphore(d, &VkFns::vkSignalSemaphore, info);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkSignalSemaphoreKHR(VkDevice device, const VkSemaphoreSignalInfo* info) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkSignalSemaphoreKHR)(device, info);
+  return signal_semaphore(d, &VkFns::vkSignalSemaphoreKHR, info);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkMapMemory(VkDevice device, VkDeviceMemory mem, VkDeviceSize off, VkDeviceSize size,

@@ -584,3 +584,7 @@
 "vkCmdDispatchIndirect2KHR",
 "vkCreateAccelerationStructure2KHR",
 "vkCmdSetDispatchParametersARM",
+"vkGetSemaphoreCounterValueKHR",
+"vkWaitSemaphoresKHR",
+"vkSignalSemaphoreKHR",
+"vkQueueSubmit2KHR",

@@ -238,7 +238,7 @@ EXPORTS
   vkGetQueryPoolResults=Vyr_vk_vkGetQueryPoolResults
   vkGetRenderAreaGranularity=Vyr_vk_vkGetRenderAreaGranularity
   vkGetRenderingAreaGranularity=Vyr_vk_vkGetRenderingAreaGranularity
-  vkGetSemaphoreCounterValue=Vyr_vk_vkGetSemaphoreCounterValue
+  vkGetSemaphoreCounterValue=Vyr_vkGetSemaphoreCounterValue
   vkGetSwapchainImagesKHR=Vyr_vkGetSwapchainImagesKHR
   vkInvalidateMappedMemoryRanges=Vyr_vkInvalidateMappedMemoryRanges
   vkMapMemory=Vyr_vkMapMemory

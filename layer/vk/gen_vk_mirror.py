@@ -11,7 +11,7 @@ VkCommandBuffer, declared in vulkan_core.h) falls into one category:
   destroy : vkDestroy*/vkFree* -> twins destroyed, maps erased
   mirror  : no output -> executed on GPU0, then on each member with translated arguments
   gpu0    : queries and anything that cannot be translated -> GPU0 only (no wrapper)
-  custom  : hand-written in vk_mirror_custom.cpp
+  custom  : hand-written in vk_mirror.cpp or vyr_vk.cpp
 Run: python layer/vk/gen_vk_mirror.py
 """
 import os
@@ -23,9 +23,10 @@ SDK = os.environ.get("VULKAN_SDK", r"C:\VulkanSDK\1.4.363.0")
 CORE = open(os.path.join(SDK, "Include", "vulkan", "vulkan_core.h"), encoding="utf-8").read()
 REG = ET.parse(os.path.join(SDK, "share", "vulkan", "registry", "vk.xml")).getroot()
 
-CUSTOM = {
-    "vkDestroyDevice", "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkQueueSubmit", "vkQueueSubmit2",
-    "vkWaitForFences", "vkGetFenceStatus", "vkWaitSemaphores", "vkMapMemory", "vkMapMemory2", "vkUnmapMemory",
+SYNC_COMMANDS = {"vkGetSemaphoreCounterValue", "vkWaitSemaphores", "vkSignalSemaphore", "vkQueueSubmit2"}
+CUSTOM = SYNC_COMMANDS | {name + "KHR" for name in SYNC_COMMANDS} | {
+    "vkDestroyDevice", "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkQueueSubmit",
+    "vkWaitForFences", "vkGetFenceStatus", "vkMapMemory", "vkMapMemory2", "vkUnmapMemory",
     "vkUnmapMemory2", "vkFlushMappedMemoryRanges", "vkFreeMemory",
     "vkGetBufferMemoryRequirements", "vkGetBufferMemoryRequirements2", "vkGetImageMemoryRequirements",
     "vkGetImageMemoryRequirements2", "vkGetDeviceBufferMemoryRequirements", "vkGetDeviceImageMemoryRequirements",
@@ -265,6 +266,13 @@ for c in REG.find("commands"):
     if params[0].type not in ("VkDevice", "VkQueue", "VkCommandBuffer") or name == "vkGetDeviceProcAddr":
         continue
     commands.append((name, proto.find("type").text, params))
+
+# Extension-only callers may only use the KHR entry points. Give the
+# synchronization aliases their own dispatch and fallback slots.
+for c in REG.find("commands"):
+    if c.get("alias") in SYNC_COMMANDS and c.get("name") == c.get("alias") + "KHR":
+        _, ret, params = next(cmd for cmd in commands if cmd[0] == c.get("alias"))
+        commands.append((c.get("name"), ret, params))
 
 
 def decl(p):

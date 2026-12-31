@@ -154,7 +154,7 @@ template <>
 constexpr HandleType handle_type<VkVideoSessionKHR>() { return HT_VkVideoSessionKHR; }
 template <>
 constexpr HandleType handle_type<VkVideoSessionParametersKHR>() { return HT_VkVideoSessionParametersKHR; }
-constexpr int kCommands = 585;
+constexpr int kCommands = 589;
 // Extensions requiring a command whose arguments cannot be translated (device addresses).
 inline const char* const kHiddenExtensions[] = {
   "VK_AMD_gpa_interface",
@@ -763,6 +763,10 @@ struct VkFns {
   PFN_vkCmdDispatchIndirect2KHR vkCmdDispatchIndirect2KHR;
   PFN_vkCreateAccelerationStructure2KHR vkCreateAccelerationStructure2KHR;
   PFN_vkCmdSetDispatchParametersARM vkCmdSetDispatchParametersARM;
+  PFN_vkGetSemaphoreCounterValueKHR vkGetSemaphoreCounterValueKHR;
+  PFN_vkWaitSemaphoresKHR vkWaitSemaphoresKHR;
+  PFN_vkSignalSemaphoreKHR vkSignalSemaphoreKHR;
+  PFN_vkQueueSubmit2KHR vkQueueSubmit2KHR;
 };
 inline void load_fns(VkFns& f, PFN_vkGetDeviceProcAddr gdpa, VkDevice d) {
   f.vkDestroyDevice = reinterpret_cast<PFN_vkDestroyDevice>(gdpa(d, "vkDestroyDevice"));
@@ -1350,4 +1354,8 @@ inline void load_fns(VkFns& f, PFN_vkGetDeviceProcAddr gdpa, VkDevice d) {
   f.vkCmdDispatchIndirect2KHR = reinterpret_cast<PFN_vkCmdDispatchIndirect2KHR>(gdpa(d, "vkCmdDispatchIndirect2KHR"));
   f.vkCreateAccelerationStructure2KHR = reinterpret_cast<PFN_vkCreateAccelerationStructure2KHR>(gdpa(d, "vkCreateAccelerationStructure2KHR"));
   f.vkCmdSetDispatchParametersARM = reinterpret_cast<PFN_vkCmdSetDispatchParametersARM>(gdpa(d, "vkCmdSetDispatchParametersARM"));
+  f.vkGetSemaphoreCounterValueKHR = reinterpret_cast<PFN_vkGetSemaphoreCounterValueKHR>(gdpa(d, "vkGetSemaphoreCounterValueKHR"));
+  f.vkWaitSemaphoresKHR = reinterpret_cast<PFN_vkWaitSemaphoresKHR>(gdpa(d, "vkWaitSemaphoresKHR"));
+  f.vkSignalSemaphoreKHR = reinterpret_cast<PFN_vkSignalSemaphoreKHR>(gdpa(d, "vkSignalSemaphoreKHR"));
+  f.vkQueueSubmit2KHR = reinterpret_cast<PFN_vkQueueSubmit2KHR>(gdpa(d, "vkQueueSubmit2KHR"));
 }

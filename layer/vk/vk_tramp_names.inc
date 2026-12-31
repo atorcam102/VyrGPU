@@ -59,5 +59,4 @@
 "vkGetQueryPoolResults",
 "vkGetRenderAreaGranularity",
 "vkGetRenderingAreaGranularity",
-"vkGetSemaphoreCounterValue",
 "vkSetPrivateData",

@@ -64,6 +64,8 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
   - Verified with `vk_spin`: each GPU's frames inside the mirror are identical to its native frames (30 / 30).
   - `vkcube` runs 600 frames with swapchain twins.
   - Tested with the RTX 2060 (32 / 32 readbacks bit-identical to the RTX 5070 Ti) and, cross-vendor, with the AMD integrated GPU.
+- 🟡 Vulkan stage 2 host synchronization: shared wait timeouts, matching wait-any indices and
+  mirrored timeline counters. Pending verification with `vk_wait_tests` and `vk_spin --sync` on two GPUs.
 - ⏳ Vulkan stage 3: AFR with cross-GPU present, data replay as in D3D12
 - ⏳ Vulkan: intersect extension property structs (two booleans differ today)
 - ⏳ Vulkan: dirty-range tracking for coherent mapped memory (today copied whole before every submission)

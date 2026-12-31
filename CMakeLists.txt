@@ -57,4 +57,8 @@ if(Vulkan_FOUND)
   add_executable(vk_spin tests/vk_spin/vk_spin.cpp)
   target_link_libraries(vk_spin PRIVATE Vulkan::Headers)
   target_compile_definitions(vk_spin PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+  add_executable(vk_wait_tests tests/vk_wait_tests.cpp)
+  target_include_directories(vk_wait_tests PRIVATE layer/vk)
+  target_link_libraries(vk_wait_tests PRIVATE Vulkan::Headers)
 endif()

@@ -11,7 +11,7 @@
 //   * the frame is copied to a host-visible buffer, mapped and hashed.
 // It prints one hash per run (FNV-1a over all frames) and the last frame's hash.
 //
-// usage: vk_spin [--frames N] [--gpu NAME]
+// usage: vk_spin [--frames N] [--gpu NAME] [--sync]
 #include <windows.h>
 
 #define VK_NO_PROTOTYPES
@@ -145,12 +145,82 @@ static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImage
   vkCmdPipelineBarrier(cb, ss, ds, 0, 0, nullptr, 0, nullptr, 1, &b);
 }
 
+// Mix KHR and core calls so a signal sent to just one GPU cannot pass a
+// mirrored wait through the other entry point. Keep all waits bounded here.
+static void check_sync(VkQueue queue) {
+  auto require = [](bool ok, const char* what) {
+    if (!ok) {
+      fprintf(stderr, "Sync check failed: %s\n", what);
+      exit(1);
+    }
+  };
+  VkFence fences[2];
+  VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  CHECK(vkCreateFence(g_dev, &fci, nullptr, &fences[0]));
+  fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+  CHECK(vkCreateFence(g_dev, &fci, nullptr, &fences[1]));
+  CHECK(vkWaitForFences(g_dev, 2, fences, VK_FALSE, 0));
+  require(vkWaitForFences(g_dev, 2, fences, VK_TRUE, 0) == VK_TIMEOUT, "only one fence is ready");
+  CHECK(vkResetFences(g_dev, 1, &fences[1]));
+  require(vkWaitForFences(g_dev, 2, fences, VK_FALSE, 0) == VK_TIMEOUT, "both fences reset");
+
+#define SYNC_FN(n) auto n = reinterpret_cast<PFN_##n>(gdpa(g_dev, #n)); require(n != nullptr, #n)
+  SYNC_FN(vkCreateSemaphore);
+  SYNC_FN(vkDestroySemaphore);
+  SYNC_FN(vkSignalSemaphore);
+  SYNC_FN(vkSignalSemaphoreKHR);
+  SYNC_FN(vkWaitSemaphores);
+  SYNC_FN(vkWaitSemaphoresKHR);
+  SYNC_FN(vkGetSemaphoreCounterValue);
+  SYNC_FN(vkGetSemaphoreCounterValueKHR);
+  SYNC_FN(vkQueueSubmit2KHR);
+#undef SYNC_FN
+  VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, nullptr, VK_SEMAPHORE_TYPE_TIMELINE};
+  VkSemaphoreCreateInfo ci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &type};
+  VkSemaphore sem[2];
+  for (auto& s : sem) CHECK(vkCreateSemaphore(g_dev, &ci, nullptr, &s));
+  uint64_t targets[] = {7, 3};
+  VkSemaphoreWaitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, VK_SEMAPHORE_WAIT_ANY_BIT, 2, sem, targets};
+  require(vkWaitSemaphoresKHR(g_dev, &wait, 0) == VK_TIMEOUT, "neither timeline reached its target");
+  VkSemaphoreSignalInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, nullptr, sem[1], targets[1]};
+  CHECK(vkSignalSemaphoreKHR(g_dev, &signal));
+  CHECK(vkWaitSemaphores(g_dev, &wait, 0));
+  uint64_t value = 0;
+  CHECK(vkGetSemaphoreCounterValue(g_dev, sem[1], &value));
+  require(value == targets[1], "core query after KHR signal");
+  wait.flags = 0;
+  require(vkWaitSemaphores(g_dev, &wait, 1'000'000) == VK_TIMEOUT, "first timeline still pending");
+  signal.semaphore = sem[0];
+  signal.value = targets[0];
+  CHECK(vkSignalSemaphore(g_dev, &signal));
+  CHECK(vkWaitSemaphoresKHR(g_dev, &wait, 0));
+  CHECK(vkGetSemaphoreCounterValueKHR(g_dev, sem[0], &value));
+  require(value == targets[0], "KHR query after core signal");
+
+  // A KHR submission must advance both the fence and the timeline on
+  // every member, even if the application waits through core entry points.
+  ++targets[1];
+  VkSemaphoreSubmitInfo next{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, nullptr, sem[1], targets[1],
+                             VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+  VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+  submit.signalSemaphoreInfoCount = 1;
+  submit.pSignalSemaphoreInfos = &next;
+  CHECK(vkQueueSubmit2KHR(queue, 1, &submit, fences[1]));
+  CHECK(vkWaitForFences(g_dev, 2, fences, VK_FALSE, 5'000'000'000ull));
+  CHECK(vkWaitSemaphores(g_dev, &wait, 0));
+  for (auto f : fences) vkDestroyFence(g_dev, f, nullptr);
+  for (auto s : sem) vkDestroySemaphore(g_dev, s, nullptr);
+  printf("Fence and timeline semaphore checks passed\n");
+}
+
 int main(int argc, char** argv) {
   int frames = 120;
+  bool sync = false;
   const char* want = nullptr;  // --gpu NAME: first device whose name contains NAME
-  for (int i = 1; i + 1 < argc; ++i) {
-    if (!strcmp(argv[i], "--frames")) frames = atoi(argv[i + 1]);
-    if (!strcmp(argv[i], "--gpu")) want = argv[i + 1];
+  for (int i = 1; i < argc; ++i) {
+    if (!strcmp(argv[i], "--sync")) sync = true;
+    else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--gpu") && i + 1 < argc) want = argv[++i];
   }
   constexpr uint32_t W = 256, H = 256, TEX = 64, GRID = 12;
 
@@ -197,6 +267,16 @@ int main(int argc, char** argv) {
   float prio = 1.0f;
   VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, qf, 1, &prio};
   VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, nullptr, 0, 1, &qci};
+  VkPhysicalDeviceTimelineSemaphoreFeatures timeline{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,
+                                                     nullptr, VK_TRUE};
+  VkPhysicalDeviceSynchronization2Features sync2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES,
+                                                 &timeline, VK_TRUE};
+  const char* extensions[] = {VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME};
+  if (sync) {
+    dci.pNext = &sync2;
+    dci.enabledExtensionCount = 2;
+    dci.ppEnabledExtensionNames = extensions;
+  }
   CHECK(vkCreateDevice(g_pd, &dci, nullptr, &g_dev));
 #define LOADD(n) n = reinterpret_cast<PFN_##n>(gdpa(g_dev, #n))
   LOADD(vkGetDeviceQueue); LOADD(vkDestroyDevice); LOADD(vkCreateBuffer); LOADD(vkDestroyBuffer);
@@ -218,6 +298,7 @@ int main(int argc, char** argv) {
   LOADD(vkDeviceWaitIdle);
   VkQueue q;
   vkGetDeviceQueue(g_dev, qf, 0, &q);
+  if (sync) check_sync(q);
 
   constexpr VkMemoryPropertyFlags kHost = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
   constexpr VkMemoryPropertyFlags kLocal = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;

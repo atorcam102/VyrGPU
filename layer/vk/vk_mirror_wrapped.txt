@@ -191,6 +191,7 @@ vkCreateRenderPass2
 vkCmdBeginRenderPass2
 vkCmdNextSubpass2
 vkCmdEndRenderPass2
+vkGetSemaphoreCounterValue
 vkWaitSemaphores
 vkSignalSemaphore
 vkCmdDrawIndirectCount
@@ -407,3 +408,7 @@ vkWriteSamplerDescriptorsEXT
 vkCmdPushDataEXT
 vkUnregisterCustomBorderColorEXT
 vkCmdSetDispatchParametersARM
+vkGetSemaphoreCounterValueKHR
+vkWaitSemaphoresKHR
+vkSignalSemaphoreKHR
+vkQueueSubmit2KHR

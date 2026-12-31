@@ -446,6 +446,15 @@ Time for 30 frames: 621.8 ms native on the RTX 5070 Ti, 3157.9 ms in
 broadcast (MEASURED). Every command runs twice, and every coherent mapping
 is copied before each submission.
 
+These runs predate the host wait and timeline semaphore changes. The new
+`vk_wait_tests` checks the aggregation logic without a GPU. The optional
+`vk_spin --sync` path requires `VK_KHR_timeline_semaphore` and
+`VK_KHR_synchronization2` and checks fence and timeline operations
+before rendering. Run `python tests/run_vk_sync.py` after a clean build
+with distinct discrete GPU models. It runs both checks and compares each
+GPU's broadcast hashes with its native run. The hashes above are historical
+baselines. The new checks still need to run on hardware.
+
 ### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)
 
 Source: github.com/microsoft/DirectX-Graphics-Samples at commit `68a2b1e9`, D3D12HelloWorld.

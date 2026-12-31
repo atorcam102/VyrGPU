@@ -16539,20 +16539,9 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdEndRenderPass2(VkCommandBuffer co
     d->fn[g].vkCmdEndRenderPass2(c.h(commandBuffer), x_VkSubpassEndInfo(c, pSubpassEndInfo, 1));
   }
 }
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetSemaphoreCounterValue(VkDevice device, VkSemaphore semaphore, uint64_t* pValue);
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkWaitSemaphores(VkDevice device, const VkSemaphoreWaitInfo* pWaitInfo, uint64_t timeout);
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkSignalSemaphore(VkDevice device, const VkSemaphoreSignalInfo* pSignalInfo) {
-  Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkSignalSemaphore>(g_fallback[236])(device, pSignalInfo);
-  VkResult r = d->fn[0].vkSignalSemaphore(device, pSignalInfo);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkResult rg = d->fn[g].vkSignalSemaphore(c.h(device), x_VkSemaphoreSignalInfo(c, pSignalInfo, 1));
-    if (rg < 0) vlog("vkSignalSemaphore failed on GPU%d: %d", g, rg);
-  }
-  return r;
-}
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkSignalSemaphore(VkDevice device, const VkSemaphoreSignalInfo* pSignalInfo);
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdDrawIndirectCount(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset, VkBuffer countBuffer, VkDeviceSize countBufferOffset, uint32_t maxDrawCount, uint32_t stride) {
   Dev* d = dev_of(commandBuffer);
   if (!d) return reinterpret_cast<PFN_vkCmdDrawIndirectCount>(g_fallback[237])(commandBuffer, buffer, offset, countBuffer, countBufferOffset, maxDrawCount, stride);
@@ -19100,6 +19089,10 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdSetDispatchParametersARM(VkComman
     d->fn[g].vkCmdSetDispatchParametersARM(c.h(commandBuffer), x_VkDispatchParametersARM(c, pDispatchParameters, 1));
   }
 }
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetSemaphoreCounterValueKHR(VkDevice device, VkSemaphore semaphore, uint64_t* pValue);
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkWaitSemaphoresKHR(VkDevice device, const VkSemaphoreWaitInfo* pWaitInfo, uint64_t timeout);
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkSignalSemaphoreKHR(VkDevice device, const VkSemaphoreSignalInfo* pSignalInfo);
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2* pSubmits, VkFence fence);
 struct WrappedFn {
   const char* name;
   int index;
@@ -19299,6 +19292,7 @@ static const WrappedFn kWrapped[] = {
   {"vkCmdBeginRenderPass2", 231, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdBeginRenderPass2)},
   {"vkCmdNextSubpass2", 232, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdNextSubpass2)},
   {"vkCmdEndRenderPass2", 233, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdEndRenderPass2)},
+  {"vkGetSemaphoreCounterValue", 234, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetSemaphoreCounterValue)},
   {"vkWaitSemaphores", 235, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkWaitSemaphores)},
   {"vkSignalSemaphore", 236, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSignalSemaphore)},
   {"vkCmdDrawIndirectCount", 237, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdDrawIndirectCount)},
@@ -19515,4 +19509,8 @@ static const WrappedFn kWrapped[] = {
   {"vkCmdPushDataEXT", 557, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdPushDataEXT)},
   {"vkUnregisterCustomBorderColorEXT", 559, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkUnregisterCustomBorderColorEXT)},
   {"vkCmdSetDispatchParametersARM", 584, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdSetDispatchParametersARM)},
+  {"vkGetSemaphoreCounterValueKHR", 585, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetSemaphoreCounterValueKHR)},
+  {"vkWaitSemaphoresKHR", 586, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkWaitSemaphoresKHR)},
+  {"vkSignalSemaphoreKHR", 587, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSignalSemaphoreKHR)},
+  {"vkQueueSubmit2KHR", 588, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkQueueSubmit2KHR)},
 };
