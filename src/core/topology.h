@@ -34,7 +34,9 @@ LinkModel fit_link(const std::vector<TransferSample>& s);
 class CrossAdapterChannel {
  public:
   CrossAdapterChannel(Gpu& src, Gpu& dst, uint64_t slot_bytes = 32 * MiB, uint32_t slots = 3);
-  ~CrossAdapterChannel();
+  CrossAdapterChannel(const CrossAdapterChannel&) = delete;
+  CrossAdapterChannel& operator=(const CrossAdapterChannel&) = delete;
+  bool connects(const Gpu& src, const Gpu& dst) const { return &src == &src_ && &dst == &dst_; }
 
   // Copies `bytes` from src_buf (on src GPU, COMMON/COPY_SOURCE state, buffer)
   // to dst_buf (on dst GPU, COMMON/COPY_DEST). Blocking. Returns seconds.
@@ -51,9 +53,10 @@ class CrossAdapterChannel {
   std::vector<ComPtr<ID3D12Resource>> slot_src_, slot_dst_;
   ComPtr<ID3D12Fence> ready_src_, ready_dst_;  // same fence opened on both devices
   ComPtr<ID3D12Fence> free_src_, free_dst_;
-  uint64_t ready_v_ = 0, free_v_ = 0;
+  uint64_t completed_ = 0;
+  bool failed_ = false;
   ComPtr<ID3D12CommandAllocator> alloc_src_, alloc_dst_;
-  HANDLE event_ = nullptr;
+  std::mutex mu_;
 };
 
 struct GpuLinkProfile {

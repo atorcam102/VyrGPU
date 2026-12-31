@@ -43,6 +43,10 @@ LinkModel fit_link(const std::vector<TransferSample>& s) {
 // ---------------------------------------------------------------------------
 CrossAdapterChannel::CrossAdapterChannel(Gpu& src, Gpu& dst, uint64_t slot_bytes, uint32_t slots)
     : src_(src), dst_(dst), slot_bytes_(align_up(slot_bytes, 64 * KiB)), slots_(slots) {
+  const LUID a = src.luid(), b = dst.luid();
+  if (a.LowPart == b.LowPart && a.HighPart == b.HighPart) fail("CrossAdapterChannel: identical adapters");
+  if (!slots_ || !slot_bytes_ || slot_bytes_ > UINT64_MAX / slots_)
+    fail("CrossAdapterChannel: invalid staging heap size");
   D3D12_HEAP_DESC hd{};
   hd.SizeInBytes = slot_bytes_ * slots_;
   hd.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -79,16 +83,28 @@ CrossAdapterChannel::CrossAdapterChannel(Gpu& src, Gpu& dst, uint64_t slot_bytes
   share_fence(free_src_, free_dst_);
   VYR_CHECK(src.device()->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COPY, IID_PPV_ARGS(&alloc_src_)));
   VYR_CHECK(dst.device()->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COPY, IID_PPV_ARGS(&alloc_dst_)));
-  event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 }
 
-CrossAdapterChannel::~CrossAdapterChannel() {
-  if (event_) CloseHandle(event_);
+static void check_buffer(ID3D12Resource* buffer, Gpu& gpu, uint64_t off, uint64_t bytes) {
+  if (!buffer) fail("CrossAdapterChannel::copy: null buffer");
+  const auto desc = buffer->GetDesc();
+  if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER || off > desc.Width || bytes > desc.Width - off)
+    fail("CrossAdapterChannel::copy: invalid buffer range");
+  ComPtr<IUnknown> owner, expected;
+  VYR_CHECK(buffer->GetDevice(IID_PPV_ARGS(&owner)));
+  VYR_CHECK(gpu.device()->QueryInterface(IID_PPV_ARGS(&expected)));
+  if (owner.Get() != expected.Get()) fail("CrossAdapterChannel::copy: buffer belongs to a different device");
 }
 
 double CrossAdapterChannel::copy(ID3D12Resource* src_buf, uint64_t src_off, ID3D12Resource* dst_buf,
                                  uint64_t dst_off, uint64_t bytes) {
-  const uint64_t n = (bytes + slot_bytes_ - 1) / slot_bytes_;
+  std::lock_guard lk(mu_);
+  if (failed_) fail("CrossAdapterChannel::copy: previous transfer did not complete");
+  check_buffer(src_buf, src_, src_off, bytes);
+  check_buffer(dst_buf, dst_, dst_off, bytes);
+  if (!bytes) return 0;
+  const uint64_t n = 1 + (bytes - 1) / slot_bytes_;
+  if (n >= UINT64_MAX - completed_) fail("CrossAdapterChannel::copy: exhausted fence values");
   VYR_CHECK(alloc_src_->Reset());
   VYR_CHECK(alloc_dst_->Reset());
   std::vector<ComPtr<ID3D12GraphicsCommandList>> ls(n), ld(n);
@@ -105,24 +121,31 @@ double CrossAdapterChannel::copy(ID3D12Resource* src_buf, uint64_t src_off, ID3D
     ld[i]->CopyBufferRegion(dst_buf, dst_off + off, slot_dst_[s].Get(), 0, sz);
     VYR_CHECK(ld[i]->Close());
   }
-  const uint64_t rb = ready_v_, fb = free_v_;
   auto* qs = src_.copy().get();
   auto* qd = dst_.copy().get();
   double t0 = now_sec();
-  for (uint64_t i = 0; i < n; ++i) {
-    if (i >= slots_) VYR_CHECK(qs->Wait(free_src_.Get(), fb + i - slots_ + 1));
-    ID3D12CommandList* a[] = {ls[i].Get()};
-    qs->ExecuteCommandLists(1, a);
-    VYR_CHECK(qs->Signal(ready_src_.Get(), rb + i + 1));
-    VYR_CHECK(qd->Wait(ready_dst_.Get(), rb + i + 1));
-    ID3D12CommandList* b[] = {ld[i].Get()};
-    qd->ExecuteCommandLists(1, b);
-    VYR_CHECK(qd->Signal(free_dst_.Get(), fb + i + 1));
+  try {
+    for (uint64_t i = 0; i < n; ++i) {
+      const uint64_t value = completed_ + i + 1;
+      if (i >= slots_) VYR_CHECK(qs->Wait(free_src_.Get(), value - slots_));
+      ID3D12CommandList* a[] = {ls[i].Get()};
+      qs->ExecuteCommandLists(1, a);
+      VYR_CHECK(qs->Signal(ready_src_.Get(), value));
+      VYR_CHECK(qd->Wait(ready_dst_.Get(), value));
+      ID3D12CommandList* b[] = {ld[i].Get()};
+      qd->ExecuteCommandLists(1, b);
+      VYR_CHECK(qd->Signal(free_dst_.Get(), value));
+    }
+    wait_for_fence(free_src_.Get(), completed_ + n);
+    completed_ += n;
+  } catch (...) {
+    // A partial submission can leave work in flight on either queue. Try
+    // to drain both before releasing these lists and never reuse their slots.
+    failed_ = true;
+    try { src_.copy().flush(); } catch (...) {}
+    try { dst_.copy().flush(); } catch (...) {}
+    throw;
   }
-  ready_v_ += n;
-  free_v_ += n;
-  VYR_CHECK(free_src_->SetEventOnCompletion(free_v_, event_));
-  WaitForSingleObject(event_, INFINITE);
   return now_sec() - t0;
 }
 

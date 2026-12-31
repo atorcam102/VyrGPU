@@ -47,19 +47,22 @@ struct SpaceStats {
 class LogicalSpace {
  public:
   LogicalSpace(std::vector<Gpu*> gpus, uint64_t page_bytes = 256 * MiB);
+  LogicalSpace(const LogicalSpace&) = delete;
+  LogicalSpace& operator=(const LogicalSpace&) = delete;
 
-  // Maps `size` bytes at the end of the logical space. `limit_per_gpu` caps
-  // the bytes placed on each GPU (e.g. derived from DXGI budgets). Throws if
-  // the request does not fit. Returns the logical base address.
+  // Append a range rounded up to 64 KiB. Smaller pages can use a GPU's
+  // remaining aligned capacity. A failed allocation leaves the space intact.
+  // The most recent successful allocation's limits cover owners and replicas.
   uint64_t allocate(uint64_t size, Placement policy, const std::vector<uint64_t>& limit_per_gpu);
 
   void for_each_segment(uint64_t addr, uint64_t size, const std::function<void(const Segment&)>& fn) const;
 
-  // Host <-> logical copies, routed to the owning GPU's copy queue.
+  // Each range is checked before any transfer. Writes drop replicas of
+  // touched pages. A device failure can still interrupt a valid transfer.
   void write(uint64_t addr, const void* src, uint64_t size);
   void read(uint64_t addr, void* dst, uint64_t size);
 
-  // Creates a read-only replica of page `idx` on `gpu` using the cross-adapter channel.
+  // Create or refresh one read-only replica via the owner -> gpu channel.
   void replicate(size_t idx, int gpu, CrossAdapterChannel& ch);
 
   const std::vector<Page>& pages() const { return pages_; }
@@ -74,7 +77,7 @@ class LogicalSpace {
   uint64_t page_bytes_;
   uint64_t end_ = 0;
   std::vector<Page> pages_;
-  std::vector<uint64_t> used_;
+  std::vector<uint64_t> used_, limits_;
 };
 
 }  // namespace vyr

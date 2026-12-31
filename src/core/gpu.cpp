@@ -7,30 +7,46 @@ Queue::Queue(ID3D12Device* device, D3D12_COMMAND_LIST_TYPE type, const wchar_t* 
   D3D12_COMMAND_QUEUE_DESC qd{};
   qd.Type = type;
   VYR_CHECK(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue_)));
-  queue_->SetName(name);
+  VYR_CHECK(queue_->SetName(name));
   VYR_CHECK(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)));
-  event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 }
 
 Queue::~Queue() {
   if (fence_ && queue_) {
     try { flush(); } catch (...) {}
   }
-  if (event_) CloseHandle(event_);
 }
 
 uint64_t Queue::signal() {
   std::lock_guard<std::mutex> lk(mu_);
-  uint64_t v = next_++;
+  if (next_ == UINT64_MAX) fail("Queue::signal: exhausted fence values");
+  uint64_t v = next_;
   VYR_CHECK(queue_->Signal(fence_.Get(), v));
+  ++next_;
   return v;
 }
 
+static bool fence_reached(ID3D12Fence* fence, uint64_t value) {
+  const uint64_t done = fence->GetCompletedValue();
+  if (done == UINT64_MAX) fail("Device removed while checking GPU completion");
+  return done >= value;
+}
+
+void wait_for_fence(ID3D12Fence* fence, uint64_t value) {
+  if (value == UINT64_MAX) fail("Invalid GPU fence target");
+  if (fence_reached(fence, value)) return;
+  // A null event blocks this caller without sharing an event or holding
+  // the mutex that another thread needs to issue the matching signal.
+  VYR_CHECK(fence->SetEventOnCompletion(value, nullptr));
+  if (!fence_reached(fence, value)) fail("GPU fence wait returned before completion");
+}
+
+bool Queue::completed(uint64_t value) const {
+  return fence_reached(fence_.Get(), value);
+}
+
 void Queue::wait_cpu(uint64_t value) {
-  if (fence_->GetCompletedValue() >= value) return;
-  std::lock_guard<std::mutex> lk(mu_);
-  VYR_CHECK(fence_->SetEventOnCompletion(value, event_));
-  WaitForSingleObject(event_, INFINITE);
+  wait_for_fence(fence_.Get(), value);
 }
 
 uint64_t Queue::timestamp_frequency() const {
@@ -116,11 +132,11 @@ std::vector<std::unique_ptr<Gpu>> enumerate_gpus(bool verbose, bool include_uma)
   std::vector<std::unique_ptr<Gpu>> out;
   for (UINT i = 0;; ++i) {
     ComPtr<IDXGIAdapter4> a;
-    if (factory->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&a)) ==
-        DXGI_ERROR_NOT_FOUND)
-      break;
+    HRESULT hr = factory->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&a));
+    if (hr == DXGI_ERROR_NOT_FOUND) break;
+    VYR_CHECK(hr);
     DXGI_ADAPTER_DESC3 d{};
-    a->GetDesc3(&d);
+    VYR_CHECK(a->GetDesc3(&d));
     if (d.Flags & DXGI_ADAPTER_FLAG3_SOFTWARE) continue;
     if (FAILED(D3D12CreateDevice(a.Get(), D3D_FEATURE_LEVEL_12_0, __uuidof(ID3D12Device), nullptr))) continue;
     auto g = std::make_unique<Gpu>(static_cast<int>(out.size()), a);
