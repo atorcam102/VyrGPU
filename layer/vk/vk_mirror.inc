@@ -9972,8 +9972,7 @@ static void xe_VkDeviceGroupSwapchainCreateInfoKHR(Ctx& c, VkDeviceGroupSwapchai
 }
 static void xe_VkDescriptorUpdateTemplateCreateInfo(Ctx& c, VkDescriptorUpdateTemplateCreateInfo& d) {
   set_next(d.pNext, c.chain(d.pNext));
-  d.descriptorSetLayout = c.h(d.descriptorSetLayout);
-  d.pipelineLayout = c.h(d.pipelineLayout);
+  custom_VkDescriptorUpdateTemplateCreateInfo(c, d);
 }
 static void xe_VkPhysicalDevicePresentIdFeaturesKHR(Ctx& c, VkPhysicalDevicePresentIdFeaturesKHR& d) {
   set_next(d.pNext, c.chain(d.pNext));
@@ -12508,8 +12507,7 @@ static void xe_VkPushDescriptorSetInfo(Ctx& c, VkPushDescriptorSetInfo& d) {
 }
 static void xe_VkPushDescriptorSetWithTemplateInfo(Ctx& c, VkPushDescriptorSetWithTemplateInfo& d) {
   set_next(d.pNext, c.chain(d.pNext));
-  d.descriptorUpdateTemplate = c.h(d.descriptorUpdateTemplate);
-  d.layout = c.h(d.layout);
+  custom_VkPushDescriptorSetWithTemplateInfo(c, d);
 }
 static void xe_VkSetDescriptorBufferOffsetsInfoEXT(Ctx& c, VkSetDescriptorBufferOffsetsInfoEXT& d) {
   set_next(d.pNext, c.chain(d.pNext));
@@ -14447,7 +14445,12 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkBindImageMemory(VkDevice device,
   return r;
 }
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueueBindSparse(VkQueue queue, uint32_t bindInfoCount, const VkBindSparseInfo* pBindInfo, VkFence fence);
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateFence(VkDevice device, const VkFenceCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkFence* pFence);
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateFence(VkDevice device, const VkFenceCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkFence* pFence) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkCreateFence>(g_fallback[18])(device, pCreateInfo, pAllocator, pFence);
+  return create_group(d, pCreateInfo, pAllocator, pFence,
+                      &VkFns::vkCreateFence, &VkFns::vkDestroyFence, x_VkFenceCreateInfo);
+}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkDestroyFence>(g_fallback[19])(device, fence, pAllocator);
@@ -14477,7 +14480,12 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkResetFences(VkDevice device, uin
 }
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetFenceStatus(VkDevice device, VkFence fence);
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkWaitForFences(VkDevice device, uint32_t fenceCount, const VkFence* pFences, VkBool32 waitAll, uint64_t timeout);
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateSemaphore(VkDevice device, const VkSemaphoreCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkSemaphore* pSemaphore);
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateSemaphore(VkDevice device, const VkSemaphoreCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkSemaphore* pSemaphore) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkCreateSemaphore>(g_fallback[23])(device, pCreateInfo, pAllocator, pSemaphore);
+  return create_group(d, pCreateInfo, pAllocator, pSemaphore,
+                      &VkFns::vkCreateSemaphore, &VkFns::vkDestroySemaphore, x_VkSemaphoreCreateInfo);
+}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroySemaphore(VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkDestroySemaphore>(g_fallback[24])(device, semaphore, pAllocator);
@@ -14491,7 +14499,12 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroySemaphore(VkDevice device, Vk
   }
   d->fn[0].vkDestroySemaphore(device, semaphore, pAllocator);
 }
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateEvent(VkDevice device, const VkEventCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkEvent* pEvent);
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateEvent(VkDevice device, const VkEventCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkEvent* pEvent) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkCreateEvent>(g_fallback[25])(device, pCreateInfo, pAllocator, pEvent);
+  return create_group(d, pCreateInfo, pAllocator, pEvent,
+                      &VkFns::vkCreateEvent, &VkFns::vkDestroyEvent, x_VkEventCreateInfo);
+}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyEvent(VkDevice device, VkEvent event, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkDestroyEvent>(g_fallback[26])(device, event, pAllocator);
@@ -14534,7 +14547,12 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkResetEvent(VkDevice device, VkEv
   }
   return r;
 }
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkQueryPool* pQueryPool);
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkQueryPool* pQueryPool) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkCreateQueryPool>(g_fallback[30])(device, pCreateInfo, pAllocator, pQueryPool);
+  return create_group(d, pCreateInfo, pAllocator, pQueryPool,
+                      &VkFns::vkCreateQueryPool, &VkFns::vkDestroyQueryPool, x_VkQueryPoolCreateInfo);
+}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyQueryPool(VkDevice device, VkQueryPool queryPool, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkDestroyQueryPool>(g_fallback[31])(device, queryPool, pAllocator);
@@ -14559,7 +14577,12 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkResetQueryPool(VkDevice device, VkQu
     d->fn[g].vkResetQueryPool(c.h(device), c.h(queryPool), firstQuery, queryCount);
   }
 }
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateBuffer(VkDevice device, const VkBufferCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkBuffer* pBuffer);
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateBuffer(VkDevice device, const VkBufferCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkBuffer* pBuffer) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkCreateBuffer>(g_fallback[34])(device, pCreateInfo, pAllocator, pBuffer);
+  return create_group(d, pCreateInfo, pAllocator, pBuffer,
+                      &VkFns::vkCreateBuffer, &VkFns::vkDestroyBuffer, x_VkBufferCreateInfo);
+}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyBuffer(VkDevice device, VkBuffer buffer, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkDestroyBuffer>(g_fallback[35])(device, buffer, pAllocator);
@@ -14576,20 +14599,8 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyBuffer(VkDevice device, VkBuf
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateBufferView(VkDevice device, const VkBufferViewCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkBufferView* pView) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkCreateBufferView>(g_fallback[36])(device, pCreateInfo, pAllocator, pView);
-  VkResult r = d->fn[0].vkCreateBufferView(device, pCreateInfo, pAllocator, pView);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = 1;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkBufferView* tmp = c.alloc<VkBufferView>(n);
-    memset(tmp, 0, sizeof(VkBufferView) * size_t(n));
-    VkResult rg = d->fn[g].vkCreateBufferView(c.h(device), x_VkBufferViewCreateInfo(c, pCreateInfo, 1), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreateBufferView failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pView[i] && tmp[i]) d->put(HT_VkBufferView, g, reinterpret_cast<uint64_t>(pView[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
+  return create_group(d, pCreateInfo, pAllocator, pView,
+                      &VkFns::vkCreateBufferView, &VkFns::vkDestroyBufferView, x_VkBufferViewCreateInfo);
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyBufferView(VkDevice device, VkBufferView bufferView, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
@@ -14604,7 +14615,12 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyBufferView(VkDevice device, V
   }
   d->fn[0].vkDestroyBufferView(device, bufferView, pAllocator);
 }
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateImage(VkDevice device, const VkImageCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkImage* pImage);
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateImage(VkDevice device, const VkImageCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkImage* pImage) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkCreateImage>(g_fallback[38])(device, pCreateInfo, pAllocator, pImage);
+  return create_group(d, pCreateInfo, pAllocator, pImage,
+                      &VkFns::vkCreateImage, &VkFns::vkDestroyImage, x_VkImageCreateInfo);
+}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyImage(VkDevice device, VkImage image, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkDestroyImage>(g_fallback[39])(device, image, pAllocator);
@@ -14621,20 +14637,8 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyImage(VkDevice device, VkImag
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateImageView(VkDevice device, const VkImageViewCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkImageView* pView) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkCreateImageView>(g_fallback[41])(device, pCreateInfo, pAllocator, pView);
-  VkResult r = d->fn[0].vkCreateImageView(device, pCreateInfo, pAllocator, pView);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = 1;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkImageView* tmp = c.alloc<VkImageView>(n);
-    memset(tmp, 0, sizeof(VkImageView) * size_t(n));
-    VkResult rg = d->fn[g].vkCreateImageView(c.h(device), x_VkImageViewCreateInfo(c, pCreateInfo, 1), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreateImageView failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pView[i] && tmp[i]) d->put(HT_VkImageView, g, reinterpret_cast<uint64_t>(pView[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
+  return create_group(d, pCreateInfo, pAllocator, pView,
+                      &VkFns::vkCreateImageView, &VkFns::vkDestroyImageView, x_VkImageViewCreateInfo);
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyImageView(VkDevice device, VkImageView imageView, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
@@ -14652,20 +14656,8 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyImageView(VkDevice device, Vk
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkShaderModule* pShaderModule) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkCreateShaderModule>(g_fallback[43])(device, pCreateInfo, pAllocator, pShaderModule);
-  VkResult r = d->fn[0].vkCreateShaderModule(device, pCreateInfo, pAllocator, pShaderModule);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = 1;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkShaderModule* tmp = c.alloc<VkShaderModule>(n);
-    memset(tmp, 0, sizeof(VkShaderModule) * size_t(n));
-    VkResult rg = d->fn[g].vkCreateShaderModule(c.h(device), x_VkShaderModuleCreateInfo(c, pCreateInfo, 1), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreateShaderModule failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pShaderModule[i] && tmp[i]) d->put(HT_VkShaderModule, g, reinterpret_cast<uint64_t>(pShaderModule[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
+  return create_group(d, pCreateInfo, pAllocator, pShaderModule,
+                      &VkFns::vkCreateShaderModule, &VkFns::vkDestroyShaderModule, x_VkShaderModuleCreateInfo);
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyShaderModule(VkDevice device, VkShaderModule shaderModule, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
@@ -14683,20 +14675,8 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyShaderModule(VkDevice device,
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreatePipelineCache(VkDevice device, const VkPipelineCacheCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkPipelineCache* pPipelineCache) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkCreatePipelineCache>(g_fallback[45])(device, pCreateInfo, pAllocator, pPipelineCache);
-  VkResult r = d->fn[0].vkCreatePipelineCache(device, pCreateInfo, pAllocator, pPipelineCache);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = 1;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkPipelineCache* tmp = c.alloc<VkPipelineCache>(n);
-    memset(tmp, 0, sizeof(VkPipelineCache) * size_t(n));
-    VkResult rg = d->fn[g].vkCreatePipelineCache(c.h(device), x_VkPipelineCacheCreateInfo(c, pCreateInfo, 1), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreatePipelineCache failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pPipelineCache[i] && tmp[i]) d->put(HT_VkPipelineCache, g, reinterpret_cast<uint64_t>(pPipelineCache[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
+  return create_group(d, pCreateInfo, pAllocator, pPipelineCache,
+                      &VkFns::vkCreatePipelineCache, &VkFns::vkDestroyPipelineCache, x_VkPipelineCacheCreateInfo);
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyPipelineCache(VkDevice device, VkPipelineCache pipelineCache, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
@@ -14802,20 +14782,8 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyPipeline(VkDevice device, VkP
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkPipelineLayout* pPipelineLayout) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkCreatePipelineLayout>(g_fallback[58])(device, pCreateInfo, pAllocator, pPipelineLayout);
-  VkResult r = d->fn[0].vkCreatePipelineLayout(device, pCreateInfo, pAllocator, pPipelineLayout);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = 1;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkPipelineLayout* tmp = c.alloc<VkPipelineLayout>(n);
-    memset(tmp, 0, sizeof(VkPipelineLayout) * size_t(n));
-    VkResult rg = d->fn[g].vkCreatePipelineLayout(c.h(device), x_VkPipelineLayoutCreateInfo(c, pCreateInfo, 1), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreatePipelineLayout failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pPipelineLayout[i] && tmp[i]) d->put(HT_VkPipelineLayout, g, reinterpret_cast<uint64_t>(pPipelineLayout[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
+  return create_group(d, pCreateInfo, pAllocator, pPipelineLayout,
+                      &VkFns::vkCreatePipelineLayout, &VkFns::vkDestroyPipelineLayout, x_VkPipelineLayoutCreateInfo);
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyPipelineLayout(VkDevice device, VkPipelineLayout pipelineLayout, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
@@ -14833,20 +14801,8 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyPipelineLayout(VkDevice devic
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateSampler(VkDevice device, const VkSamplerCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkSampler* pSampler) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkCreateSampler>(g_fallback[60])(device, pCreateInfo, pAllocator, pSampler);
-  VkResult r = d->fn[0].vkCreateSampler(device, pCreateInfo, pAllocator, pSampler);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = 1;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkSampler* tmp = c.alloc<VkSampler>(n);
-    memset(tmp, 0, sizeof(VkSampler) * size_t(n));
-    VkResult rg = d->fn[g].vkCreateSampler(c.h(device), x_VkSamplerCreateInfo(c, pCreateInfo, 1), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreateSampler failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pSampler[i] && tmp[i]) d->put(HT_VkSampler, g, reinterpret_cast<uint64_t>(pSampler[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
+  return create_group(d, pCreateInfo, pAllocator, pSampler,
+                      &VkFns::vkCreateSampler, &VkFns::vkDestroySampler, x_VkSamplerCreateInfo);
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroySampler(VkDevice device, VkSampler sampler, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
@@ -14864,20 +14820,8 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroySampler(VkDevice device, VkSa
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDescriptorSetLayout(VkDevice device, const VkDescriptorSetLayoutCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDescriptorSetLayout* pSetLayout) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkCreateDescriptorSetLayout>(g_fallback[62])(device, pCreateInfo, pAllocator, pSetLayout);
-  VkResult r = d->fn[0].vkCreateDescriptorSetLayout(device, pCreateInfo, pAllocator, pSetLayout);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = 1;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkDescriptorSetLayout* tmp = c.alloc<VkDescriptorSetLayout>(n);
-    memset(tmp, 0, sizeof(VkDescriptorSetLayout) * size_t(n));
-    VkResult rg = d->fn[g].vkCreateDescriptorSetLayout(c.h(device), x_VkDescriptorSetLayoutCreateInfo(c, pCreateInfo, 1), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreateDescriptorSetLayout failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pSetLayout[i] && tmp[i]) d->put(HT_VkDescriptorSetLayout, g, reinterpret_cast<uint64_t>(pSetLayout[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
+  return create_group(d, pCreateInfo, pAllocator, pSetLayout,
+                      &VkFns::vkCreateDescriptorSetLayout, &VkFns::vkDestroyDescriptorSetLayout, x_VkDescriptorSetLayoutCreateInfo);
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout descriptorSetLayout, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
@@ -14895,20 +14839,8 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyDescriptorSetLayout(VkDevice 
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDescriptorPool(VkDevice device, const VkDescriptorPoolCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDescriptorPool* pDescriptorPool) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkCreateDescriptorPool>(g_fallback[64])(device, pCreateInfo, pAllocator, pDescriptorPool);
-  VkResult r = d->fn[0].vkCreateDescriptorPool(device, pCreateInfo, pAllocator, pDescriptorPool);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = 1;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkDescriptorPool* tmp = c.alloc<VkDescriptorPool>(n);
-    memset(tmp, 0, sizeof(VkDescriptorPool) * size_t(n));
-    VkResult rg = d->fn[g].vkCreateDescriptorPool(c.h(device), x_VkDescriptorPoolCreateInfo(c, pCreateInfo, 1), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreateDescriptorPool failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pDescriptorPool[i] && tmp[i]) d->put(HT_VkDescriptorPool, g, reinterpret_cast<uint64_t>(pDescriptorPool[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
+  return create_group(d, pCreateInfo, pAllocator, pDescriptorPool,
+                      &VkFns::vkCreateDescriptorPool, &VkFns::vkDestroyDescriptorPool, x_VkDescriptorPoolCreateInfo);
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyDescriptorPool(VkDevice device, VkDescriptorPool descriptorPool, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
@@ -14981,20 +14913,8 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkUpdateDescriptorSets(VkDevice device
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateFramebuffer(VkDevice device, const VkFramebufferCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkFramebuffer* pFramebuffer) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkCreateFramebuffer>(g_fallback[70])(device, pCreateInfo, pAllocator, pFramebuffer);
-  VkResult r = d->fn[0].vkCreateFramebuffer(device, pCreateInfo, pAllocator, pFramebuffer);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = 1;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkFramebuffer* tmp = c.alloc<VkFramebuffer>(n);
-    memset(tmp, 0, sizeof(VkFramebuffer) * size_t(n));
-    VkResult rg = d->fn[g].vkCreateFramebuffer(c.h(device), x_VkFramebufferCreateInfo(c, pCreateInfo, 1), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreateFramebuffer failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pFramebuffer[i] && tmp[i]) d->put(HT_VkFramebuffer, g, reinterpret_cast<uint64_t>(pFramebuffer[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
+  return create_group(d, pCreateInfo, pAllocator, pFramebuffer,
+                      &VkFns::vkCreateFramebuffer, &VkFns::vkDestroyFramebuffer, x_VkFramebufferCreateInfo);
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyFramebuffer(VkDevice device, VkFramebuffer framebuffer, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
@@ -15012,20 +14932,8 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyFramebuffer(VkDevice device, 
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateRenderPass(VkDevice device, const VkRenderPassCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkRenderPass* pRenderPass) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkCreateRenderPass>(g_fallback[72])(device, pCreateInfo, pAllocator, pRenderPass);
-  VkResult r = d->fn[0].vkCreateRenderPass(device, pCreateInfo, pAllocator, pRenderPass);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = 1;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkRenderPass* tmp = c.alloc<VkRenderPass>(n);
-    memset(tmp, 0, sizeof(VkRenderPass) * size_t(n));
-    VkResult rg = d->fn[g].vkCreateRenderPass(c.h(device), x_VkRenderPassCreateInfo(c, pCreateInfo, 1), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreateRenderPass failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pRenderPass[i] && tmp[i]) d->put(HT_VkRenderPass, g, reinterpret_cast<uint64_t>(pRenderPass[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
+  return create_group(d, pCreateInfo, pAllocator, pRenderPass,
+                      &VkFns::vkCreateRenderPass, &VkFns::vkDestroyRenderPass, x_VkRenderPassCreateInfo);
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyRenderPass(VkDevice device, VkRenderPass renderPass, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
@@ -15040,7 +14948,12 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyRenderPass(VkDevice device, V
   }
   d->fn[0].vkDestroyRenderPass(device, renderPass, pAllocator);
 }
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateCommandPool(VkDevice device, const VkCommandPoolCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkCommandPool* pCommandPool);
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateCommandPool(VkDevice device, const VkCommandPoolCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkCommandPool* pCommandPool) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkCreateCommandPool>(g_fallback[76])(device, pCreateInfo, pAllocator, pCommandPool);
+  return create_group(d, pCreateInfo, pAllocator, pCommandPool,
+                      &VkFns::vkCreateCommandPool, &VkFns::vkDestroyCommandPool, x_VkCommandPoolCreateInfo);
+}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyCommandPool(VkDevice device, VkCommandPool commandPool, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkDestroyCommandPool>(g_fallback[77])(device, commandPool, pAllocator);
@@ -16071,10 +15984,49 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdDispatchBase(VkCommandBuffer comm
     d->fn[g].vkCmdDispatchBase(c.h(commandBuffer), baseGroupX, baseGroupY, baseGroupZ, groupCountX, groupCountY, groupCountZ);
   }
 }
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDescriptorUpdateTemplate(VkDevice device, const VkDescriptorUpdateTemplateCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDescriptorUpdateTemplate* pDescriptorUpdateTemplate);
-extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyDescriptorUpdateTemplate(VkDevice device, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const VkAllocationCallbacks* pAllocator);
-extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkUpdateDescriptorSetWithTemplate(VkDevice device, VkDescriptorSet descriptorSet, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const void* pData);
-extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushDescriptorSetWithTemplate(VkCommandBuffer commandBuffer, VkDescriptorUpdateTemplate descriptorUpdateTemplate, VkPipelineLayout layout, uint32_t set, const void* pData);
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDescriptorUpdateTemplate(VkDevice device, const VkDescriptorUpdateTemplateCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDescriptorUpdateTemplate* pDescriptorUpdateTemplate) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkCreateDescriptorUpdateTemplate>(g_fallback[190])(device, pCreateInfo, pAllocator, pDescriptorUpdateTemplate);
+  return create_group(d, pCreateInfo, pAllocator, pDescriptorUpdateTemplate,
+                      &VkFns::vkCreateDescriptorUpdateTemplate, &VkFns::vkDestroyDescriptorUpdateTemplate, x_VkDescriptorUpdateTemplateCreateInfo);
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyDescriptorUpdateTemplate(VkDevice device, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const VkAllocationCallbacks* pAllocator) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkDestroyDescriptorUpdateTemplate>(g_fallback[191])(device, descriptorUpdateTemplate, pAllocator);
+  if (d->mirror) {
+    ArenaScope as;
+    for (int g = 1; g < d->n; ++g) {
+      Ctx c{d, g, &arena()};
+      d->fn[g].vkDestroyDescriptorUpdateTemplate(c.h(device), c.h(descriptorUpdateTemplate), pAllocator);
+    }
+    d->erase(HT_VkDescriptorUpdateTemplate, reinterpret_cast<uint64_t>(descriptorUpdateTemplate));
+    std::lock_guard lk(d->mem_mu);
+    d->templates.erase(descriptorUpdateTemplate);
+  }
+  d->fn[0].vkDestroyDescriptorUpdateTemplate(device, descriptorUpdateTemplate, pAllocator);
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkUpdateDescriptorSetWithTemplate(VkDevice device, VkDescriptorSet descriptorSet, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const void* pData) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkUpdateDescriptorSetWithTemplate>(g_fallback[192])(device, descriptorSet, descriptorUpdateTemplate, pData);
+  d->fn[0].vkUpdateDescriptorSetWithTemplate(device, descriptorSet, descriptorUpdateTemplate, pData);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkUpdateDescriptorSetWithTemplate(c.h(device), c.h(descriptorSet), c.h(descriptorUpdateTemplate), translate_template_data(c, descriptorUpdateTemplate, pData));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushDescriptorSetWithTemplate(VkCommandBuffer commandBuffer, VkDescriptorUpdateTemplate descriptorUpdateTemplate, VkPipelineLayout layout, uint32_t set, const void* pData) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdPushDescriptorSetWithTemplate>(g_fallback[193])(commandBuffer, descriptorUpdateTemplate, layout, set, pData);
+  d->fn[0].vkCmdPushDescriptorSetWithTemplate(commandBuffer, descriptorUpdateTemplate, layout, set, pData);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdPushDescriptorSetWithTemplate(c.h(commandBuffer), c.h(descriptorUpdateTemplate), c.h(layout), set, translate_template_data(c, descriptorUpdateTemplate, pData));
+  }
+}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkSetHdrMetadataEXT(VkDevice device, uint32_t swapchainCount, const VkSwapchainKHR* pSwapchains, const VkHdrMetadataEXT* pMetadata) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkSetHdrMetadataEXT>(g_fallback[194])(device, swapchainCount, pSwapchains, pMetadata);
@@ -16148,20 +16100,8 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkGetDeviceImageMemoryRequirements(VkD
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateSamplerYcbcrConversion(VkDevice device, const VkSamplerYcbcrConversionCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkSamplerYcbcrConversion* pYcbcrConversion) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkCreateSamplerYcbcrConversion>(g_fallback[209])(device, pCreateInfo, pAllocator, pYcbcrConversion);
-  VkResult r = d->fn[0].vkCreateSamplerYcbcrConversion(device, pCreateInfo, pAllocator, pYcbcrConversion);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = 1;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkSamplerYcbcrConversion* tmp = c.alloc<VkSamplerYcbcrConversion>(n);
-    memset(tmp, 0, sizeof(VkSamplerYcbcrConversion) * size_t(n));
-    VkResult rg = d->fn[g].vkCreateSamplerYcbcrConversion(c.h(device), x_VkSamplerYcbcrConversionCreateInfo(c, pCreateInfo, 1), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreateSamplerYcbcrConversion failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pYcbcrConversion[i] && tmp[i]) d->put(HT_VkSamplerYcbcrConversion, g, reinterpret_cast<uint64_t>(pYcbcrConversion[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
+  return create_group(d, pCreateInfo, pAllocator, pYcbcrConversion,
+                      &VkFns::vkCreateSamplerYcbcrConversion, &VkFns::vkDestroySamplerYcbcrConversion, x_VkSamplerYcbcrConversionCreateInfo);
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroySamplerYcbcrConversion(VkDevice device, VkSamplerYcbcrConversion ycbcrConversion, const VkAllocationCallbacks* pAllocator) {
   Dev* d = dev_of(device);
@@ -16347,20 +16287,8 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdWriteBufferMarkerAMD(VkCommandBuf
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateRenderPass2(VkDevice device, const VkRenderPassCreateInfo2* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkRenderPass* pRenderPass) {
   Dev* d = dev_of(device);
   if (!d) return reinterpret_cast<PFN_vkCreateRenderPass2>(g_fallback[230])(device, pCreateInfo, pAllocator, pRenderPass);
-  VkResult r = d->fn[0].vkCreateRenderPass2(device, pCreateInfo, pAllocator, pRenderPass);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = 1;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkRenderPass* tmp = c.alloc<VkRenderPass>(n);
-    memset(tmp, 0, sizeof(VkRenderPass) * size_t(n));
-    VkResult rg = d->fn[g].vkCreateRenderPass2(c.h(device), x_VkRenderPassCreateInfo2(c, pCreateInfo, 1), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreateRenderPass2 failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pRenderPass[i] && tmp[i]) d->put(HT_VkRenderPass, g, reinterpret_cast<uint64_t>(pRenderPass[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
+  return create_group(d, pCreateInfo, pAllocator, pRenderPass,
+                      &VkFns::vkCreateRenderPass2, &VkFns::vkDestroyRenderPass, x_VkRenderPassCreateInfo2);
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdBeginRenderPass2(VkCommandBuffer commandBuffer, const VkRenderPassBeginInfo* pRenderPassBegin, const VkSubpassBeginInfo* pSubpassBeginInfo) {
   Dev* d = dev_of(commandBuffer);
@@ -18434,7 +18362,17 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushDescriptorSet2(VkCommandBuffe
     d->fn[g].vkCmdPushDescriptorSet2(c.h(commandBuffer), x_VkPushDescriptorSetInfo(c, pPushDescriptorSetInfo, 1));
   }
 }
-extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushDescriptorSetWithTemplate2(VkCommandBuffer commandBuffer, const VkPushDescriptorSetWithTemplateInfo* pPushDescriptorSetWithTemplateInfo);
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushDescriptorSetWithTemplate2(VkCommandBuffer commandBuffer, const VkPushDescriptorSetWithTemplateInfo* pPushDescriptorSetWithTemplateInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdPushDescriptorSetWithTemplate2>(g_fallback[501])(commandBuffer, pPushDescriptorSetWithTemplateInfo);
+  d->fn[0].vkCmdPushDescriptorSetWithTemplate2(commandBuffer, pPushDescriptorSetWithTemplateInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdPushDescriptorSetWithTemplate2(c.h(commandBuffer), x_VkPushDescriptorSetWithTemplateInfo(c, pPushDescriptorSetWithTemplateInfo, 1));
+  }
+}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdSetDescriptorBufferOffsets2EXT(VkCommandBuffer commandBuffer, const VkSetDescriptorBufferOffsetsInfoEXT* pSetDescriptorBufferOffsetsInfo) {
   Dev* d = dev_of(commandBuffer);
   if (!d) return reinterpret_cast<PFN_vkCmdSetDescriptorBufferOffsets2EXT>(g_fallback[502])(commandBuffer, pSetDescriptorBufferOffsetsInfo);
@@ -18940,9 +18878,20 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdSetDispatchParametersARM(VkComman
     d->fn[g].vkCmdSetDispatchParametersARM(c.h(commandBuffer), x_VkDispatchParametersARM(c, pDispatchParameters, 1));
   }
 }
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushDescriptorSetKHR(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint, VkPipelineLayout layout, uint32_t set, uint32_t descriptorWriteCount, const VkWriteDescriptorSet* pDescriptorWrites) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(g_fallback[585])(commandBuffer, pipelineBindPoint, layout, set, descriptorWriteCount, pDescriptorWrites);
+  d->fn[0].vkCmdPushDescriptorSetKHR(commandBuffer, pipelineBindPoint, layout, set, descriptorWriteCount, pDescriptorWrites);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdPushDescriptorSetKHR(c.h(commandBuffer), pipelineBindPoint, c.h(layout), set, descriptorWriteCount, x_VkWriteDescriptorSet(c, pDescriptorWrites, descriptorWriteCount));
+  }
+}
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkBindBufferMemory2KHR(VkDevice device, uint32_t bindInfoCount, const VkBindBufferMemoryInfo* pBindInfos) {
   Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkBindBufferMemory2KHR>(g_fallback[585])(device, bindInfoCount, pBindInfos);
+  if (!d) return reinterpret_cast<PFN_vkBindBufferMemory2KHR>(g_fallback[586])(device, bindInfoCount, pBindInfos);
   VkResult r = d->fn[0].vkBindBufferMemory2KHR(device, bindInfoCount, pBindInfos);
   if (r < 0 || !d->mirror) return r;
   ArenaScope as;
@@ -18956,7 +18905,7 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkBindBufferMemory2KHR(VkDevice de
 }
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkBindImageMemory2KHR(VkDevice device, uint32_t bindInfoCount, const VkBindImageMemoryInfo* pBindInfos) {
   Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkBindImageMemory2KHR>(g_fallback[586])(device, bindInfoCount, pBindInfos);
+  if (!d) return reinterpret_cast<PFN_vkBindImageMemory2KHR>(g_fallback[587])(device, bindInfoCount, pBindInfos);
   VkResult r = d->fn[0].vkBindImageMemory2KHR(device, bindInfoCount, pBindInfos);
   if (r < 0 || !d->mirror) return r;
   ArenaScope as;
@@ -18968,16 +18917,183 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkBindImageMemory2KHR(VkDevice dev
   }
   return r;
 }
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDescriptorUpdateTemplateKHR(VkDevice device, const VkDescriptorUpdateTemplateCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDescriptorUpdateTemplate* pDescriptorUpdateTemplate) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkCreateDescriptorUpdateTemplateKHR>(g_fallback[588])(device, pCreateInfo, pAllocator, pDescriptorUpdateTemplate);
+  return create_group(d, pCreateInfo, pAllocator, pDescriptorUpdateTemplate,
+                      &VkFns::vkCreateDescriptorUpdateTemplateKHR, &VkFns::vkDestroyDescriptorUpdateTemplateKHR, x_VkDescriptorUpdateTemplateCreateInfo);
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyDescriptorUpdateTemplateKHR(VkDevice device, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const VkAllocationCallbacks* pAllocator) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkDestroyDescriptorUpdateTemplateKHR>(g_fallback[589])(device, descriptorUpdateTemplate, pAllocator);
+  if (d->mirror) {
+    ArenaScope as;
+    for (int g = 1; g < d->n; ++g) {
+      Ctx c{d, g, &arena()};
+      d->fn[g].vkDestroyDescriptorUpdateTemplateKHR(c.h(device), c.h(descriptorUpdateTemplate), pAllocator);
+    }
+    d->erase(HT_VkDescriptorUpdateTemplate, reinterpret_cast<uint64_t>(descriptorUpdateTemplate));
+    std::lock_guard lk(d->mem_mu);
+    d->templates.erase(descriptorUpdateTemplate);
+  }
+  d->fn[0].vkDestroyDescriptorUpdateTemplateKHR(device, descriptorUpdateTemplate, pAllocator);
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkUpdateDescriptorSetWithTemplateKHR(VkDevice device, VkDescriptorSet descriptorSet, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const void* pData) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkUpdateDescriptorSetWithTemplateKHR>(g_fallback[590])(device, descriptorSet, descriptorUpdateTemplate, pData);
+  d->fn[0].vkUpdateDescriptorSetWithTemplateKHR(device, descriptorSet, descriptorUpdateTemplate, pData);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkUpdateDescriptorSetWithTemplateKHR(c.h(device), c.h(descriptorSet), c.h(descriptorUpdateTemplate), translate_template_data(c, descriptorUpdateTemplate, pData));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushDescriptorSetWithTemplateKHR(VkCommandBuffer commandBuffer, VkDescriptorUpdateTemplate descriptorUpdateTemplate, VkPipelineLayout layout, uint32_t set, const void* pData) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdPushDescriptorSetWithTemplateKHR>(g_fallback[591])(commandBuffer, descriptorUpdateTemplate, layout, set, pData);
+  d->fn[0].vkCmdPushDescriptorSetWithTemplateKHR(commandBuffer, descriptorUpdateTemplate, layout, set, pData);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdPushDescriptorSetWithTemplateKHR(c.h(commandBuffer), c.h(descriptorUpdateTemplate), c.h(layout), set, translate_template_data(c, descriptorUpdateTemplate, pData));
+  }
+}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkGetBufferMemoryRequirements2KHR(VkDevice device, const VkBufferMemoryRequirementsInfo2* pInfo, VkMemoryRequirements2* pMemoryRequirements);
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkGetImageMemoryRequirements2KHR(VkDevice device, const VkImageMemoryRequirementsInfo2* pInfo, VkMemoryRequirements2* pMemoryRequirements);
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkGetDeviceBufferMemoryRequirementsKHR(VkDevice device, const VkDeviceBufferMemoryRequirements* pInfo, VkMemoryRequirements2* pMemoryRequirements);
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkGetDeviceImageMemoryRequirementsKHR(VkDevice device, const VkDeviceImageMemoryRequirements* pInfo, VkMemoryRequirements2* pMemoryRequirements);
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateSamplerYcbcrConversionKHR(VkDevice device, const VkSamplerYcbcrConversionCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkSamplerYcbcrConversion* pYcbcrConversion) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkCreateSamplerYcbcrConversionKHR>(g_fallback[596])(device, pCreateInfo, pAllocator, pYcbcrConversion);
+  return create_group(d, pCreateInfo, pAllocator, pYcbcrConversion,
+                      &VkFns::vkCreateSamplerYcbcrConversionKHR, &VkFns::vkDestroySamplerYcbcrConversionKHR, x_VkSamplerYcbcrConversionCreateInfo);
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroySamplerYcbcrConversionKHR(VkDevice device, VkSamplerYcbcrConversion ycbcrConversion, const VkAllocationCallbacks* pAllocator) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkDestroySamplerYcbcrConversionKHR>(g_fallback[597])(device, ycbcrConversion, pAllocator);
+  if (d->mirror) {
+    ArenaScope as;
+    for (int g = 1; g < d->n; ++g) {
+      Ctx c{d, g, &arena()};
+      d->fn[g].vkDestroySamplerYcbcrConversionKHR(c.h(device), c.h(ycbcrConversion), pAllocator);
+    }
+    d->erase(HT_VkSamplerYcbcrConversion, reinterpret_cast<uint64_t>(ycbcrConversion));
+  }
+  d->fn[0].vkDestroySamplerYcbcrConversionKHR(device, ycbcrConversion, pAllocator);
+}
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateRenderPass2KHR(VkDevice device, const VkRenderPassCreateInfo2* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkRenderPass* pRenderPass) {
+  Dev* d = dev_of(device);
+  if (!d) return reinterpret_cast<PFN_vkCreateRenderPass2KHR>(g_fallback[598])(device, pCreateInfo, pAllocator, pRenderPass);
+  return create_group(d, pCreateInfo, pAllocator, pRenderPass,
+                      &VkFns::vkCreateRenderPass2KHR, &VkFns::vkDestroyRenderPass, x_VkRenderPassCreateInfo2);
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdBeginRenderPass2KHR(VkCommandBuffer commandBuffer, const VkRenderPassBeginInfo* pRenderPassBegin, const VkSubpassBeginInfo* pSubpassBeginInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdBeginRenderPass2KHR>(g_fallback[599])(commandBuffer, pRenderPassBegin, pSubpassBeginInfo);
+  d->fn[0].vkCmdBeginRenderPass2KHR(commandBuffer, pRenderPassBegin, pSubpassBeginInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdBeginRenderPass2KHR(c.h(commandBuffer), x_VkRenderPassBeginInfo(c, pRenderPassBegin, 1), x_VkSubpassBeginInfo(c, pSubpassBeginInfo, 1));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdNextSubpass2KHR(VkCommandBuffer commandBuffer, const VkSubpassBeginInfo* pSubpassBeginInfo, const VkSubpassEndInfo* pSubpassEndInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdNextSubpass2KHR>(g_fallback[600])(commandBuffer, pSubpassBeginInfo, pSubpassEndInfo);
+  d->fn[0].vkCmdNextSubpass2KHR(commandBuffer, pSubpassBeginInfo, pSubpassEndInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdNextSubpass2KHR(c.h(commandBuffer), x_VkSubpassBeginInfo(c, pSubpassBeginInfo, 1), x_VkSubpassEndInfo(c, pSubpassEndInfo, 1));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdEndRenderPass2KHR(VkCommandBuffer commandBuffer, const VkSubpassEndInfo* pSubpassEndInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdEndRenderPass2KHR>(g_fallback[601])(commandBuffer, pSubpassEndInfo);
+  d->fn[0].vkCmdEndRenderPass2KHR(commandBuffer, pSubpassEndInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdEndRenderPass2KHR(c.h(commandBuffer), x_VkSubpassEndInfo(c, pSubpassEndInfo, 1));
+  }
+}
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetSemaphoreCounterValueKHR(VkDevice device, VkSemaphore semaphore, uint64_t* pValue);
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkWaitSemaphoresKHR(VkDevice device, const VkSemaphoreWaitInfo* pWaitInfo, uint64_t timeout);
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkSignalSemaphoreKHR(VkDevice device, const VkSemaphoreSignalInfo* pSignalInfo);
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdCopyBuffer2KHR(VkCommandBuffer commandBuffer, const VkCopyBufferInfo2* pCopyBufferInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdCopyBuffer2KHR>(g_fallback[605])(commandBuffer, pCopyBufferInfo);
+  d->fn[0].vkCmdCopyBuffer2KHR(commandBuffer, pCopyBufferInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdCopyBuffer2KHR(c.h(commandBuffer), x_VkCopyBufferInfo2(c, pCopyBufferInfo, 1));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdCopyImage2KHR(VkCommandBuffer commandBuffer, const VkCopyImageInfo2* pCopyImageInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdCopyImage2KHR>(g_fallback[606])(commandBuffer, pCopyImageInfo);
+  d->fn[0].vkCmdCopyImage2KHR(commandBuffer, pCopyImageInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdCopyImage2KHR(c.h(commandBuffer), x_VkCopyImageInfo2(c, pCopyImageInfo, 1));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdBlitImage2KHR(VkCommandBuffer commandBuffer, const VkBlitImageInfo2* pBlitImageInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdBlitImage2KHR>(g_fallback[607])(commandBuffer, pBlitImageInfo);
+  d->fn[0].vkCmdBlitImage2KHR(commandBuffer, pBlitImageInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdBlitImage2KHR(c.h(commandBuffer), x_VkBlitImageInfo2(c, pBlitImageInfo, 1));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdCopyBufferToImage2KHR(VkCommandBuffer commandBuffer, const VkCopyBufferToImageInfo2* pCopyBufferToImageInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdCopyBufferToImage2KHR>(g_fallback[608])(commandBuffer, pCopyBufferToImageInfo);
+  d->fn[0].vkCmdCopyBufferToImage2KHR(commandBuffer, pCopyBufferToImageInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdCopyBufferToImage2KHR(c.h(commandBuffer), x_VkCopyBufferToImageInfo2(c, pCopyBufferToImageInfo, 1));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdCopyImageToBuffer2KHR(VkCommandBuffer commandBuffer, const VkCopyImageToBufferInfo2* pCopyImageToBufferInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdCopyImageToBuffer2KHR>(g_fallback[609])(commandBuffer, pCopyImageToBufferInfo);
+  d->fn[0].vkCmdCopyImageToBuffer2KHR(commandBuffer, pCopyImageToBufferInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdCopyImageToBuffer2KHR(c.h(commandBuffer), x_VkCopyImageToBufferInfo2(c, pCopyImageToBufferInfo, 1));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdResolveImage2KHR(VkCommandBuffer commandBuffer, const VkResolveImageInfo2* pResolveImageInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdResolveImage2KHR>(g_fallback[610])(commandBuffer, pResolveImageInfo);
+  d->fn[0].vkCmdResolveImage2KHR(commandBuffer, pResolveImageInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdResolveImage2KHR(c.h(commandBuffer), x_VkResolveImageInfo2(c, pResolveImageInfo, 1));
+  }
+}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdSetEvent2KHR(VkCommandBuffer commandBuffer, VkEvent event, const VkDependencyInfo* pDependencyInfo) {
   Dev* d = dev_of(commandBuffer);
-  if (!d) return reinterpret_cast<PFN_vkCmdSetEvent2KHR>(g_fallback[594])(commandBuffer, event, pDependencyInfo);
+  if (!d) return reinterpret_cast<PFN_vkCmdSetEvent2KHR>(g_fallback[611])(commandBuffer, event, pDependencyInfo);
   d->fn[0].vkCmdSetEvent2KHR(commandBuffer, event, pDependencyInfo);
   if (!d->mirror) return;
   ArenaScope as;
@@ -18988,7 +19104,7 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdSetEvent2KHR(VkCommandBuffer comm
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdResetEvent2KHR(VkCommandBuffer commandBuffer, VkEvent event, VkPipelineStageFlags2 stageMask) {
   Dev* d = dev_of(commandBuffer);
-  if (!d) return reinterpret_cast<PFN_vkCmdResetEvent2KHR>(g_fallback[595])(commandBuffer, event, stageMask);
+  if (!d) return reinterpret_cast<PFN_vkCmdResetEvent2KHR>(g_fallback[612])(commandBuffer, event, stageMask);
   d->fn[0].vkCmdResetEvent2KHR(commandBuffer, event, stageMask);
   if (!d->mirror) return;
   ArenaScope as;
@@ -18999,7 +19115,7 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdResetEvent2KHR(VkCommandBuffer co
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdWaitEvents2KHR(VkCommandBuffer commandBuffer, uint32_t eventCount, const VkEvent* pEvents, const VkDependencyInfo* pDependencyInfos) {
   Dev* d = dev_of(commandBuffer);
-  if (!d) return reinterpret_cast<PFN_vkCmdWaitEvents2KHR>(g_fallback[596])(commandBuffer, eventCount, pEvents, pDependencyInfos);
+  if (!d) return reinterpret_cast<PFN_vkCmdWaitEvents2KHR>(g_fallback[613])(commandBuffer, eventCount, pEvents, pDependencyInfos);
   d->fn[0].vkCmdWaitEvents2KHR(commandBuffer, eventCount, pEvents, pDependencyInfos);
   if (!d->mirror) return;
   ArenaScope as;
@@ -19010,7 +19126,7 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdWaitEvents2KHR(VkCommandBuffer co
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPipelineBarrier2KHR(VkCommandBuffer commandBuffer, const VkDependencyInfo* pDependencyInfo) {
   Dev* d = dev_of(commandBuffer);
-  if (!d) return reinterpret_cast<PFN_vkCmdPipelineBarrier2KHR>(g_fallback[597])(commandBuffer, pDependencyInfo);
+  if (!d) return reinterpret_cast<PFN_vkCmdPipelineBarrier2KHR>(g_fallback[614])(commandBuffer, pDependencyInfo);
   d->fn[0].vkCmdPipelineBarrier2KHR(commandBuffer, pDependencyInfo);
   if (!d->mirror) return;
   ArenaScope as;
@@ -19022,7 +19138,7 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPipelineBarrier2KHR(VkCommandBuff
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2* pSubmits, VkFence fence);
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdWriteTimestamp2KHR(VkCommandBuffer commandBuffer, VkPipelineStageFlags2 stage, VkQueryPool queryPool, uint32_t query) {
   Dev* d = dev_of(commandBuffer);
-  if (!d) return reinterpret_cast<PFN_vkCmdWriteTimestamp2KHR>(g_fallback[599])(commandBuffer, stage, queryPool, query);
+  if (!d) return reinterpret_cast<PFN_vkCmdWriteTimestamp2KHR>(g_fallback[616])(commandBuffer, stage, queryPool, query);
   d->fn[0].vkCmdWriteTimestamp2KHR(commandBuffer, stage, queryPool, query);
   if (!d->mirror) return;
   ArenaScope as;
@@ -19031,8 +19147,74 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdWriteTimestamp2KHR(VkCommandBuffe
     d->fn[g].vkCmdWriteTimestamp2KHR(c.h(commandBuffer), stage, c.h(queryPool), query);
   }
 }
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdBeginRenderingKHR(VkCommandBuffer commandBuffer, const VkRenderingInfo* pRenderingInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdBeginRenderingKHR>(g_fallback[617])(commandBuffer, pRenderingInfo);
+  d->fn[0].vkCmdBeginRenderingKHR(commandBuffer, pRenderingInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdBeginRenderingKHR(c.h(commandBuffer), x_VkRenderingInfo(c, pRenderingInfo, 1));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdEndRenderingKHR(VkCommandBuffer commandBuffer) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdEndRenderingKHR>(g_fallback[618])(commandBuffer);
+  d->fn[0].vkCmdEndRenderingKHR(commandBuffer);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdEndRenderingKHR(c.h(commandBuffer));
+  }
+}
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkMapMemory2KHR(VkDevice device, const VkMemoryMapInfo* pMemoryMapInfo, void** ppData);
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkUnmapMemory2KHR(VkDevice device, const VkMemoryUnmapInfo* pMemoryUnmapInfo);
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdBindDescriptorSets2KHR(VkCommandBuffer commandBuffer, const VkBindDescriptorSetsInfo* pBindDescriptorSetsInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdBindDescriptorSets2KHR>(g_fallback[621])(commandBuffer, pBindDescriptorSetsInfo);
+  d->fn[0].vkCmdBindDescriptorSets2KHR(commandBuffer, pBindDescriptorSetsInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdBindDescriptorSets2KHR(c.h(commandBuffer), x_VkBindDescriptorSetsInfo(c, pBindDescriptorSetsInfo, 1));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushConstants2KHR(VkCommandBuffer commandBuffer, const VkPushConstantsInfo* pPushConstantsInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdPushConstants2KHR>(g_fallback[622])(commandBuffer, pPushConstantsInfo);
+  d->fn[0].vkCmdPushConstants2KHR(commandBuffer, pPushConstantsInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdPushConstants2KHR(c.h(commandBuffer), x_VkPushConstantsInfo(c, pPushConstantsInfo, 1));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushDescriptorSet2KHR(VkCommandBuffer commandBuffer, const VkPushDescriptorSetInfo* pPushDescriptorSetInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdPushDescriptorSet2KHR>(g_fallback[623])(commandBuffer, pPushDescriptorSetInfo);
+  d->fn[0].vkCmdPushDescriptorSet2KHR(commandBuffer, pPushDescriptorSetInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdPushDescriptorSet2KHR(c.h(commandBuffer), x_VkPushDescriptorSetInfo(c, pPushDescriptorSetInfo, 1));
+  }
+}
+extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushDescriptorSetWithTemplate2KHR(VkCommandBuffer commandBuffer, const VkPushDescriptorSetWithTemplateInfo* pPushDescriptorSetWithTemplateInfo) {
+  Dev* d = dev_of(commandBuffer);
+  if (!d) return reinterpret_cast<PFN_vkCmdPushDescriptorSetWithTemplate2KHR>(g_fallback[624])(commandBuffer, pPushDescriptorSetWithTemplateInfo);
+  d->fn[0].vkCmdPushDescriptorSetWithTemplate2KHR(commandBuffer, pPushDescriptorSetWithTemplateInfo);
+  if (!d->mirror) return;
+  ArenaScope as;
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    d->fn[g].vkCmdPushDescriptorSetWithTemplate2KHR(c.h(commandBuffer), x_VkPushDescriptorSetWithTemplateInfo(c, pPushDescriptorSetWithTemplateInfo, 1));
+  }
+}
 struct WrappedFn {
   const char* name;
   int index;
@@ -19450,21 +19632,44 @@ static const WrappedFn kWrapped[] = {
   {"vkCmdPushDataEXT", 557, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdPushDataEXT)},
   {"vkUnregisterCustomBorderColorEXT", 559, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkUnregisterCustomBorderColorEXT)},
   {"vkCmdSetDispatchParametersARM", 584, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdSetDispatchParametersARM)},
-  {"vkBindBufferMemory2KHR", 585, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkBindBufferMemory2KHR)},
-  {"vkBindImageMemory2KHR", 586, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkBindImageMemory2KHR)},
-  {"vkGetBufferMemoryRequirements2KHR", 587, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetBufferMemoryRequirements2KHR)},
-  {"vkGetImageMemoryRequirements2KHR", 588, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetImageMemoryRequirements2KHR)},
-  {"vkGetDeviceBufferMemoryRequirementsKHR", 589, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetDeviceBufferMemoryRequirementsKHR)},
-  {"vkGetDeviceImageMemoryRequirementsKHR", 590, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetDeviceImageMemoryRequirementsKHR)},
-  {"vkGetSemaphoreCounterValueKHR", 591, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetSemaphoreCounterValueKHR)},
-  {"vkWaitSemaphoresKHR", 592, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkWaitSemaphoresKHR)},
-  {"vkSignalSemaphoreKHR", 593, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSignalSemaphoreKHR)},
-  {"vkCmdSetEvent2KHR", 594, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdSetEvent2KHR)},
-  {"vkCmdResetEvent2KHR", 595, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdResetEvent2KHR)},
-  {"vkCmdWaitEvents2KHR", 596, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdWaitEvents2KHR)},
-  {"vkCmdPipelineBarrier2KHR", 597, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdPipelineBarrier2KHR)},
-  {"vkQueueSubmit2KHR", 598, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkQueueSubmit2KHR)},
-  {"vkCmdWriteTimestamp2KHR", 599, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdWriteTimestamp2KHR)},
-  {"vkMapMemory2KHR", 600, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkMapMemory2KHR)},
-  {"vkUnmapMemory2KHR", 601, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkUnmapMemory2KHR)},
+  {"vkCmdPushDescriptorSetKHR", 585, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdPushDescriptorSetKHR)},
+  {"vkBindBufferMemory2KHR", 586, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkBindBufferMemory2KHR)},
+  {"vkBindImageMemory2KHR", 587, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkBindImageMemory2KHR)},
+  {"vkCreateDescriptorUpdateTemplateKHR", 588, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCreateDescriptorUpdateTemplateKHR)},
+  {"vkDestroyDescriptorUpdateTemplateKHR", 589, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkDestroyDescriptorUpdateTemplateKHR)},
+  {"vkUpdateDescriptorSetWithTemplateKHR", 590, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkUpdateDescriptorSetWithTemplateKHR)},
+  {"vkCmdPushDescriptorSetWithTemplateKHR", 591, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdPushDescriptorSetWithTemplateKHR)},
+  {"vkGetBufferMemoryRequirements2KHR", 592, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetBufferMemoryRequirements2KHR)},
+  {"vkGetImageMemoryRequirements2KHR", 593, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetImageMemoryRequirements2KHR)},
+  {"vkGetDeviceBufferMemoryRequirementsKHR", 594, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetDeviceBufferMemoryRequirementsKHR)},
+  {"vkGetDeviceImageMemoryRequirementsKHR", 595, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetDeviceImageMemoryRequirementsKHR)},
+  {"vkCreateSamplerYcbcrConversionKHR", 596, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCreateSamplerYcbcrConversionKHR)},
+  {"vkDestroySamplerYcbcrConversionKHR", 597, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkDestroySamplerYcbcrConversionKHR)},
+  {"vkCreateRenderPass2KHR", 598, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCreateRenderPass2KHR)},
+  {"vkCmdBeginRenderPass2KHR", 599, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdBeginRenderPass2KHR)},
+  {"vkCmdNextSubpass2KHR", 600, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdNextSubpass2KHR)},
+  {"vkCmdEndRenderPass2KHR", 601, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdEndRenderPass2KHR)},
+  {"vkGetSemaphoreCounterValueKHR", 602, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetSemaphoreCounterValueKHR)},
+  {"vkWaitSemaphoresKHR", 603, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkWaitSemaphoresKHR)},
+  {"vkSignalSemaphoreKHR", 604, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSignalSemaphoreKHR)},
+  {"vkCmdCopyBuffer2KHR", 605, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdCopyBuffer2KHR)},
+  {"vkCmdCopyImage2KHR", 606, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdCopyImage2KHR)},
+  {"vkCmdBlitImage2KHR", 607, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdBlitImage2KHR)},
+  {"vkCmdCopyBufferToImage2KHR", 608, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdCopyBufferToImage2KHR)},
+  {"vkCmdCopyImageToBuffer2KHR", 609, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdCopyImageToBuffer2KHR)},
+  {"vkCmdResolveImage2KHR", 610, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdResolveImage2KHR)},
+  {"vkCmdSetEvent2KHR", 611, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdSetEvent2KHR)},
+  {"vkCmdResetEvent2KHR", 612, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdResetEvent2KHR)},
+  {"vkCmdWaitEvents2KHR", 613, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdWaitEvents2KHR)},
+  {"vkCmdPipelineBarrier2KHR", 614, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdPipelineBarrier2KHR)},
+  {"vkQueueSubmit2KHR", 615, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkQueueSubmit2KHR)},
+  {"vkCmdWriteTimestamp2KHR", 616, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdWriteTimestamp2KHR)},
+  {"vkCmdBeginRenderingKHR", 617, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdBeginRenderingKHR)},
+  {"vkCmdEndRenderingKHR", 618, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdEndRenderingKHR)},
+  {"vkMapMemory2KHR", 619, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkMapMemory2KHR)},
+  {"vkUnmapMemory2KHR", 620, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkUnmapMemory2KHR)},
+  {"vkCmdBindDescriptorSets2KHR", 621, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdBindDescriptorSets2KHR)},
+  {"vkCmdPushConstants2KHR", 622, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdPushConstants2KHR)},
+  {"vkCmdPushDescriptorSet2KHR", 623, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdPushDescriptorSet2KHR)},
+  {"vkCmdPushDescriptorSetWithTemplate2KHR", 624, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdPushDescriptorSetWithTemplate2KHR)},
 };

@@ -31,7 +31,25 @@ MEMORY_COMMANDS = {
     "vkMapMemory2", "vkUnmapMemory2", "vkGetBufferMemoryRequirements2", "vkGetImageMemoryRequirements2",
     "vkGetDeviceBufferMemoryRequirements", "vkGetDeviceImageMemoryRequirements",
 }
-ALIASES = SYNC_ALIASES | MEMORY_COMMANDS | {"vkBindBufferMemory2", "vkBindImageMemory2"}
+RESOURCE_ALIASES = {
+    "vkBindBufferMemory2", "vkBindImageMemory2", "vkCreateDescriptorUpdateTemplate",
+    "vkDestroyDescriptorUpdateTemplate", "vkUpdateDescriptorSetWithTemplate", "vkCmdPushDescriptorSet",
+    "vkCmdPushDescriptorSetWithTemplate", "vkCmdPushDescriptorSet2", "vkCmdPushDescriptorSetWithTemplate2",
+    "vkCmdBindDescriptorSets2", "vkCmdPushConstants2", "vkCreateSamplerYcbcrConversion",
+    "vkDestroySamplerYcbcrConversion", "vkCreateRenderPass2", "vkCmdBeginRenderPass2", "vkCmdEndRenderPass2",
+    "vkCmdNextSubpass2", "vkCmdBeginRendering", "vkCmdEndRendering", "vkCmdCopyBuffer2", "vkCmdCopyImage2",
+    "vkCmdBlitImage2", "vkCmdCopyBufferToImage2", "vkCmdCopyImageToBuffer2", "vkCmdResolveImage2",
+}
+ALIASES = SYNC_ALIASES | MEMORY_COMMANDS | RESOURCE_ALIASES
+# Single-output operations with a matching destroy command can publish all
+# handles together and unwind successfully created objects on failure.
+GROUP_CREATE = {
+    "vkCreateFence", "vkCreateEvent", "vkCreateSemaphore", "vkCreateCommandPool", "vkCreateQueryPool",
+    "vkCreateBuffer", "vkCreateImage", "vkCreateBufferView", "vkCreateImageView", "vkCreateShaderModule",
+    "vkCreatePipelineCache", "vkCreatePipelineLayout", "vkCreateSampler", "vkCreateDescriptorSetLayout",
+    "vkCreateDescriptorPool", "vkCreateFramebuffer", "vkCreateRenderPass", "vkCreateRenderPass2",
+    "vkCreateSamplerYcbcrConversion", "vkCreateDescriptorUpdateTemplate",
+}
 SYNC_RESULTS = {
     "vkQueueWaitIdle", "vkDeviceWaitIdle", "vkResetFences", "vkSetEvent", "vkResetEvent",
     "vkBeginCommandBuffer", "vkEndCommandBuffer", "vkResetCommandBuffer", "vkResetCommandPool",
@@ -39,20 +57,17 @@ SYNC_RESULTS = {
     "vkBindBufferMemory2KHR", "vkBindImageMemory2KHR", "vkInvalidateMappedMemoryRanges",
 }
 CUSTOM = SYNC_COMMANDS | MEMORY_COMMANDS | {name + "KHR" for name in SYNC_COMMANDS | MEMORY_COMMANDS} | {
-    "vkCreateFence", "vkCreateEvent", "vkGetEventStatus", "vkCreateSemaphore",
-    "vkCreateCommandPool", "vkAllocateCommandBuffers", "vkAllocateMemory", "vkCreateBuffer", "vkCreateImage",
-    "vkCreateQueryPool",
+    "vkGetEventStatus", "vkAllocateCommandBuffers", "vkAllocateMemory",
     "vkDestroyDevice", "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkQueueSubmit", "vkQueueBindSparse",
     "vkWaitForFences", "vkGetFenceStatus", "vkMapMemory", "vkUnmapMemory",
     "vkFlushMappedMemoryRanges", "vkFreeMemory", "vkGetBufferMemoryRequirements", "vkGetImageMemoryRequirements",
     "vkCreateSwapchainKHR", "vkDestroySwapchainKHR", "vkGetSwapchainImagesKHR", "vkAcquireNextImageKHR",
-    "vkAcquireNextImage2KHR", "vkQueuePresentKHR", "vkUpdateDescriptorSetWithTemplate",
-    "vkCmdPushDescriptorSetWithTemplate", "vkCmdPushDescriptorSetWithTemplate2", "vkCreateDescriptorUpdateTemplate",
-    "vkDestroyDescriptorUpdateTemplate",
+    "vkAcquireNextImage2KHR", "vkQueuePresentKHR",
 }
 # Structs whose members the generator cannot translate safely (pointers that
 # are valid only for some descriptor types, GPU-specific data).
-CUSTOM_STRUCTS = {"VkWriteDescriptorSet", "VkPipelineCacheCreateInfo"}
+CUSTOM_STRUCTS = {"VkWriteDescriptorSet", "VkPipelineCacheCreateInfo", "VkDescriptorUpdateTemplateCreateInfo",
+                  "VkPushDescriptorSetWithTemplateInfo"}
 QF_NAMES = {"queueFamilyIndex", "srcQueueFamilyIndex", "dstQueueFamilyIndex"}
 TRANSITION_LAYOUTS = {"oldLayout", "newLayout", "initialLayout", "finalLayout"}
 ADDRESS_TYPES = {"VkDeviceAddress", "VkDeviceOrHostAddressKHR", "VkDeviceOrHostAddressConstKHR",
@@ -286,7 +301,7 @@ for c in REG.find("commands"):
     commands.append((name, proto.find("type").text, params))
 
 # Extension-only callers may only use the KHR entry points. Give the
-# synchronization and memory aliases their own dispatch and fallback slots.
+# aliases their own dispatch and fallback slots.
 for c in REG.find("commands"):
     if c.get("alias") in ALIASES and c.get("name") == c.get("alias") + "KHR":
         _, ret, params = next(cmd for cmd in commands if cmd[0] == c.get("alias"))
@@ -368,11 +383,21 @@ for idx, (name, ret, params) in enumerate(commands):
     sig = ", ".join(decl(p) for p in params)
     names = ", ".join(p.name for p in params)
     first = params[0].name
+    base = name[:-3] if name.endswith("KHR") and name[:-3] in ALIASES else name
     is_void = ret == "void"
     w = ["extern \"C\" VKAPI_ATTR %s VKAPI_CALL Vyr_%s(%s) {" % (ret, name, sig),
          "  Dev* d = dev_of(%s);" % first,
          "  if (!d) return reinterpret_cast<PFN_%s>(g_fallback[%d])(%s);" % (name, idx, names)]
-    if cat == "destroy":
+    if base in GROUP_CREATE:
+        assert cat == "create" and len(params) == 4 and not params[-1].len
+        destroy = "vkDestroy" + params[-1].type[2:]
+        if name.endswith("KHR") and base != "vkCreateRenderPass2":
+            destroy += "KHR"
+        assert any(cmd[0] == destroy for cmd in commands)
+        w.append("  return create_group(d, %s, %s, %s," % tuple(p.name for p in params[1:]))
+        w.append("                      &VkFns::%s, &VkFns::%s, x_%s);" % (name, destroy, params[1].type))
+        w.append("}")
+    elif cat == "destroy":
         obj_type = None
         for p in params[1:]:
             if is_handle(p.type) and p.type not in DISPATCH or p.type == "VkCommandBuffer":
@@ -392,10 +417,15 @@ for idx, (name, ret, params) in enumerate(commands):
                     cnt or "1", canon(obj_type.type), obj_type.name))
             else:
                 w.append("    d->erase(HT_%s, reinterpret_cast<uint64_t>(%s));" % (canon(obj_type.type), obj_type.name))
+        if base == "vkDestroyDescriptorUpdateTemplate":
+            w.append("    std::lock_guard lk(d->mem_mu);")
+            w.append("    d->templates.erase(descriptorUpdateTemplate);")
         w.append("  }")
         w.append("  %sd->fn[0].%s(%s);" % ("" if is_void else "return ", name, names))
         w.append("}")
     elif cat == "mirror":
+        if base in ("vkUpdateDescriptorSetWithTemplate", "vkCmdPushDescriptorSetWithTemplate"):
+            args[-1] = "translate_template_data(c, descriptorUpdateTemplate, pData)"
         if is_void:
             w.append("  d->fn[0].%s(%s);" % (name, names))
             w.append("  if (!d->mirror) return;")

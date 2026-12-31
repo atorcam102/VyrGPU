@@ -110,11 +110,7 @@ struct MappedRange {
   bool coherent;
 };
 
-struct TemplateEntry {
-  VkDescriptorType type;
-  uint32_t count;
-  size_t offset, stride;
-};
+struct TemplateLayout;
 
 struct Dev {
   VkDevice dev[kMaxGpus] = {};
@@ -148,7 +144,7 @@ struct Dev {
   };
   std::unordered_map<VkDeviceMemory, Allocation> allocations;
   std::unordered_map<VkDeviceMemory, MappedRange> mapped;
-  std::unordered_map<VkDescriptorUpdateTemplate, std::vector<TemplateEntry>> templates;
+  std::unordered_map<VkDescriptorUpdateTemplate, std::shared_ptr<const TemplateLayout>> templates;
 
   // Swapchain twins: GPU0 swapchain image -> per-GPU image + memory.
   struct SwapTwin {

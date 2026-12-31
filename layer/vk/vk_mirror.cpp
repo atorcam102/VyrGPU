@@ -3,6 +3,7 @@
 // host synchronisation, mapped memory, memory requirements, swapchains and
 // descriptor update templates.
 #include "vk_mirror.h"
+#include "vk_descriptors.h"
 #include "vk_queues.h"
 #include "vk_wait.h"
 
@@ -77,6 +78,23 @@ void* fallback(const char* name) {
 }  // namespace vyrvk
 
 namespace vyrvk {
+template <class Info, class Handle, class Create, class Destroy, class Translate>
+static VkResult create_group(Dev* d, const Info* ci, const VkAllocationCallbacks* allocator, Handle* out,
+                             Create create, Destroy destroy, Translate translate);
+static const void* translate_template_data(Ctx& c, VkDescriptorUpdateTemplate t, const void* data);
+
+static void custom_VkDescriptorUpdateTemplateCreateInfo(Ctx& c, VkDescriptorUpdateTemplateCreateInfo& ci) {
+  const bool set = ci.templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET;
+  ci.descriptorSetLayout = set ? c.h(ci.descriptorSetLayout) : VK_NULL_HANDLE;
+  ci.pipelineLayout = set ? VK_NULL_HANDLE : c.h(ci.pipelineLayout);
+}
+
+static void custom_VkPushDescriptorSetWithTemplateInfo(Ctx& c, VkPushDescriptorSetWithTemplateInfo& info) {
+  info.pData = translate_template_data(c, info.descriptorUpdateTemplate, info.pData);
+  info.descriptorUpdateTemplate = c.h(info.descriptorUpdateTemplate);
+  info.layout = c.h(info.layout);
+}
+
 #include "vk_mirror.inc"
 
 void Ctx::sharing(VkSharingMode& mode, uint32_t& count, const uint32_t*& families) {
@@ -155,6 +173,76 @@ void custom_VkPipelineCacheCreateInfo(Ctx& c, VkPipelineCacheCreateInfo& ci) {
 }
 
 // ---------------------------------------------------------------------------
+// Read each descriptor from the original application bytes. Consecutive
+// entries can overlap, and a zero stride can reuse one handle many times.
+template <class T>
+static void copy_descriptor(Ctx& c, char* dst, const char* src) {
+  T handle;
+  memcpy(&handle, src, sizeof(handle));
+  handle = c.h(handle);
+  memcpy(dst, &handle, sizeof(handle));
+}
+
+static const void* translate_template_data(Ctx& c, VkDescriptorUpdateTemplate t, const void* data) {
+  std::shared_ptr<const TemplateLayout> layout;
+  {
+    std::lock_guard lk(c.d->mem_mu);
+    auto it = c.d->templates.find(t);
+    if (it == c.d->templates.end() || !data) return nullptr;
+    layout = it->second;
+  }
+  auto* out = c.alloc<char>(layout->bytes);
+  for (size_t i = 0; i < layout->entries.size(); ++i) {
+    const auto& entry = layout->entries[i];
+    const auto& source = layout->sources[i];
+    const auto* start = static_cast<const char*>(data) + source.offset;
+    if (entry.descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) {
+      memcpy(out + entry.offset, start, entry.descriptorCount);
+      continue;
+    }
+    for (uint32_t j = 0; j < entry.descriptorCount; ++j) {
+      const auto* src = start + j * source.stride;
+      auto* dst = out + entry.offset + j * entry.stride;
+      switch (entry.descriptorType) {
+        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+          copy_descriptor<VkBufferView>(c, dst, src);
+          break;
+        case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+          copy_descriptor<VkAccelerationStructureKHR>(c, dst, src);
+          break;
+        case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_NV:
+          copy_descriptor<VkAccelerationStructureNV>(c, dst, src);
+          break;
+        case VK_DESCRIPTOR_TYPE_TENSOR_ARM:
+          copy_descriptor<VkTensorViewARM>(c, dst, src);
+          break;
+        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: {
+          VkDescriptorBufferInfo info;
+          memcpy(&info, src, sizeof(info));
+          info.buffer = c.h(info.buffer);
+          memcpy(dst, &info, sizeof(info));
+          break;
+        }
+        default: {  // Image descriptors accepted by descriptor_size().
+          VkDescriptorImageInfo info;
+          memcpy(&info, src, sizeof(info));
+          const auto type = entry.descriptorType;
+          const bool sampler = type == VK_DESCRIPTOR_TYPE_SAMPLER || type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+          info.sampler = sampler ? c.h(info.sampler) : VK_NULL_HANDLE;
+          info.imageView = type == VK_DESCRIPTOR_TYPE_SAMPLER ? VK_NULL_HANDLE : c.h(info.imageView);
+          memcpy(dst, &info, sizeof(info));
+          break;
+        }
+      }
+    }
+  }
+  return out;
+}
+
 // Host-visible memory: the application writes through GPU0's mapping; the
 // twins are mapped too and receive a copy before every submission (coherent
 // types) or on vkFlushMappedMemoryRanges (non-coherent types).
@@ -305,10 +393,25 @@ static VkResult create_group(Dev* d, const Info* ci, const VkAllocationCallbacks
   int created = 0;
   VkResult result = VK_SUCCESS;
   try {
+    const Info* member_info = ci;
+    std::shared_ptr<TemplateLayout> layout;
+    VkDescriptorUpdateTemplateCreateInfo compact{};
+    if constexpr (std::is_same_v<Handle, VkDescriptorUpdateTemplate>) {
+      layout = std::make_shared<TemplateLayout>();
+      for (uint32_t i = 0; i < ci->descriptorUpdateEntryCount; ++i) {
+        if (!layout->append(ci->pDescriptorUpdateEntries[i])) {
+          *out = VK_NULL_HANDLE;
+          return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+      }
+      compact = *ci;
+      compact.pDescriptorUpdateEntries = layout->entries.data();
+      member_info = &compact;
+    }
     for (int g = 0; g < d->n; ++g) {
       Ctx c{d, g, &arena()};
-      const auto* translated = g ? translate(c, ci, 1) : ci;
-      if (c.missing) {
+      const auto* translated = g ? translate(c, member_info, 1) : ci;
+      if (c.missing || !(d->fn[g].*create) || !(d->fn[g].*destroy)) {
         result = VK_ERROR_DEVICE_LOST;
         break;
       }
@@ -324,6 +427,9 @@ static VkResult create_group(Dev* d, const Info* ci, const VkAllocationCallbacks
         const auto flags = d->mt_flags[ci->memoryTypeIndex];
         std::lock_guard lk(d->mem_mu);
         d->allocations[handles[0]] = {ci->allocationSize, (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0};
+      } else if constexpr (std::is_same_v<Handle, VkDescriptorUpdateTemplate>) {
+        std::lock_guard lk(d->mem_mu);
+        d->templates[handles[0]] = std::move(layout);
       }
       *out = handles[0];
       return VK_SUCCESS;
@@ -455,27 +561,6 @@ using namespace vyrvk;
 // Custom wrappers
 extern "C" {
 
-VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateFence(VkDevice device, const VkFenceCreateInfo* ci,
-                                                 const VkAllocationCallbacks* a, VkFence* out) {
-  Dev* d = dev_of(device);
-  if (!d) return FB(vkCreateFence)(device, ci, a, out);
-  return create_group(d, ci, a, out, &VkFns::vkCreateFence, &VkFns::vkDestroyFence, x_VkFenceCreateInfo);
-}
-
-VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateSemaphore(VkDevice device, const VkSemaphoreCreateInfo* ci,
-                                                     const VkAllocationCallbacks* a, VkSemaphore* out) {
-  Dev* d = dev_of(device);
-  if (!d) return FB(vkCreateSemaphore)(device, ci, a, out);
-  return create_group(d, ci, a, out, &VkFns::vkCreateSemaphore, &VkFns::vkDestroySemaphore, x_VkSemaphoreCreateInfo);
-}
-
-VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateEvent(VkDevice device, const VkEventCreateInfo* ci,
-                                                 const VkAllocationCallbacks* a, VkEvent* out) {
-  Dev* d = dev_of(device);
-  if (!d) return FB(vkCreateEvent)(device, ci, a, out);
-  return create_group(d, ci, a, out, &VkFns::vkCreateEvent, &VkFns::vkDestroyEvent, x_VkEventCreateInfo);
-}
-
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetEventStatus(VkDevice device, VkEvent event) {
   Dev* d = dev_of(device);
   if (!d) return FB(vkGetEventStatus)(device, event);
@@ -489,14 +574,6 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetEventStatus(VkDevice device, VkEvent eve
     if (result == VK_EVENT_RESET) status = VK_EVENT_RESET;
   }
   return status;
-}
-
-VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateCommandPool(VkDevice device, const VkCommandPoolCreateInfo* ci,
-                                                       const VkAllocationCallbacks* a, VkCommandPool* out) {
-  Dev* d = dev_of(device);
-  if (!d) return FB(vkCreateCommandPool)(device, ci, a, out);
-  return create_group(d, ci, a, out, &VkFns::vkCreateCommandPool, &VkFns::vkDestroyCommandPool,
-                      x_VkCommandPoolCreateInfo);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo* ai,
@@ -513,6 +590,10 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkAllocateCommandBuffers(VkDevice device, con
     for (int g = 0; g < d->n; ++g) {
       Ctx c{d, g, &arena()};
       const auto* info = g ? x_VkCommandBufferAllocateInfo(c, ai, 1) : ai;
+      if (c.missing) {
+        result = VK_ERROR_DEVICE_LOST;
+        break;
+      }
       pools[g] = info->commandPool;
       buffers[g] = g ? c.alloc<VkCommandBuffer>(n) : out;
       result = d->fn[g].vkAllocateCommandBuffers(d->dev[g], info, buffers[g]);
@@ -670,27 +751,6 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkAllocateMemory(VkDevice device, const VkMem
     }
   }
   return create_group(d, ci, a, out, &VkFns::vkAllocateMemory, &VkFns::vkFreeMemory, x_VkMemoryAllocateInfo);
-}
-
-VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateBuffer(VkDevice device, const VkBufferCreateInfo* ci,
-                                                  const VkAllocationCallbacks* a, VkBuffer* out) {
-  Dev* d = dev_of(device);
-  if (!d) return FB(vkCreateBuffer)(device, ci, a, out);
-  return create_group(d, ci, a, out, &VkFns::vkCreateBuffer, &VkFns::vkDestroyBuffer, x_VkBufferCreateInfo);
-}
-
-VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateImage(VkDevice device, const VkImageCreateInfo* ci,
-                                                 const VkAllocationCallbacks* a, VkImage* out) {
-  Dev* d = dev_of(device);
-  if (!d) return FB(vkCreateImage)(device, ci, a, out);
-  return create_group(d, ci, a, out, &VkFns::vkCreateImage, &VkFns::vkDestroyImage, x_VkImageCreateInfo);
-}
-
-VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo* ci,
-                                                     const VkAllocationCallbacks* a, VkQueryPool* out) {
-  Dev* d = dev_of(device);
-  if (!d) return FB(vkCreateQueryPool)(device, ci, a, out);
-  return create_group(d, ci, a, out, &VkFns::vkCreateQueryPool, &VkFns::vkDestroyQueryPool, x_VkQueryPoolCreateInfo);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkMapMemory(VkDevice device, VkDeviceMemory mem, VkDeviceSize off, VkDeviceSize size,
@@ -1055,154 +1115,6 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueuePresentKHR(VkQueue queue, const VkPres
     }
   }
   return r;
-}
-
-// --- descriptor update templates: raw data with handles at template offsets ---
-VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDescriptorUpdateTemplate(VkDevice device,
-                                                                    const VkDescriptorUpdateTemplateCreateInfo* ci,
-                                                                    const VkAllocationCallbacks* a,
-                                                                    VkDescriptorUpdateTemplate* t) {
-  Dev* d = dev_of(device);
-  if (!d)
-    return FB(vkCreateDescriptorUpdateTemplate)(device, ci, a, t);
-  VkResult r = d->fn[0].vkCreateDescriptorUpdateTemplate(device, ci, a, t);
-  if (r != VK_SUCCESS || !d->mirror) return r;
-  std::vector<TemplateEntry> e;
-  for (uint32_t i = 0; i < ci->descriptorUpdateEntryCount; ++i) {
-    auto& x = ci->pDescriptorUpdateEntries[i];
-    e.push_back({x.descriptorType, x.descriptorCount, x.offset, x.stride});
-  }
-  {
-    std::lock_guard lk(d->mem_mu);
-    d->templates[*t] = std::move(e);
-  }
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkDescriptorUpdateTemplate tg = VK_NULL_HANDLE;
-    if (d->fn[g].vkCreateDescriptorUpdateTemplate(d->dev[g], x_VkDescriptorUpdateTemplateCreateInfo(c, ci, 1), a, &tg) ==
-        VK_SUCCESS)
-      d->put(HT_VkDescriptorUpdateTemplate, g, reinterpret_cast<uint64_t>(*t), reinterpret_cast<uint64_t>(tg));
-  }
-  return r;
-}
-
-VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyDescriptorUpdateTemplate(VkDevice device, VkDescriptorUpdateTemplate t,
-                                                                 const VkAllocationCallbacks* a) {
-  Dev* d = dev_of(device);
-  if (!d)
-    return FB(vkDestroyDescriptorUpdateTemplate)(device, t, a);
-  if (d->mirror && t) {
-    for (int g = 1; g < d->n; ++g) {
-      Ctx c{d, g, &arena()};
-      VkDescriptorUpdateTemplate tg = c.h(t);
-      if (tg) d->fn[g].vkDestroyDescriptorUpdateTemplate(d->dev[g], tg, a);
-    }
-    d->erase(HT_VkDescriptorUpdateTemplate, reinterpret_cast<uint64_t>(t));
-    std::lock_guard lk(d->mem_mu);
-    d->templates.erase(t);
-  }
-  d->fn[0].vkDestroyDescriptorUpdateTemplate(device, t, a);
-}
-
-static const void* translate_template_data(Ctx& c, VkDescriptorUpdateTemplate t, const void* data) {
-  std::vector<TemplateEntry> e;
-  {
-    std::lock_guard lk(c.d->mem_mu);
-    auto it = c.d->templates.find(t);
-    if (it == c.d->templates.end() || !data) return data;
-    e = it->second;
-  }
-  size_t size = 0;
-  for (auto& x : e) {
-    size_t elem = sizeof(VkDescriptorImageInfo);
-    if (x.type == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) size = std::max(size, x.offset + x.count);
-    else if (x.count) size = std::max(size, x.offset + x.stride * (x.count - 1) + elem);
-  }
-  auto* o = c.alloc<char>(size);
-  memcpy(o, data, size);
-  for (auto& x : e) {
-    if (x.type == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) continue;
-    for (uint32_t i = 0; i < x.count; ++i) {
-      char* p = o + x.offset + x.stride * i;
-      switch (x.type) {
-        case VK_DESCRIPTOR_TYPE_SAMPLER:
-        case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
-        case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-        case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
-        case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT: {
-          auto* ii = reinterpret_cast<VkDescriptorImageInfo*>(p);
-          bool smp = x.type == VK_DESCRIPTOR_TYPE_SAMPLER || x.type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-          ii->sampler = smp ? c.h(ii->sampler) : VK_NULL_HANDLE;
-          ii->imageView = x.type != VK_DESCRIPTOR_TYPE_SAMPLER ? c.h(ii->imageView) : VK_NULL_HANDLE;
-          break;
-        }
-        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
-        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
-        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
-        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: {
-          auto* bi = reinterpret_cast<VkDescriptorBufferInfo*>(p);
-          bi->buffer = c.h(bi->buffer);
-          break;
-        }
-        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
-        case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: {
-          auto* bv = reinterpret_cast<VkBufferView*>(p);
-          *bv = c.h(*bv);
-          break;
-        }
-        default:
-          break;
-      }
-    }
-  }
-  return o;
-}
-
-VKAPI_ATTR void VKAPI_CALL Vyr_vkUpdateDescriptorSetWithTemplate(VkDevice device, VkDescriptorSet set,
-                                                                 VkDescriptorUpdateTemplate t, const void* data) {
-  Dev* d = dev_of(device);
-  if (!d)
-    return FB(vkUpdateDescriptorSetWithTemplate)(device, set, t, data);
-  d->fn[0].vkUpdateDescriptorSetWithTemplate(device, set, t, data);
-  if (!d->mirror) return;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    d->fn[g].vkUpdateDescriptorSetWithTemplate(d->dev[g], c.h(set), c.h(t), translate_template_data(c, t, data));
-  }
-}
-
-VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushDescriptorSetWithTemplate(VkCommandBuffer cb, VkDescriptorUpdateTemplate t,
-                                                                  VkPipelineLayout layout, uint32_t set,
-                                                                  const void* data) {
-  Dev* d = dev_of(cb);
-  if (!d) return FB(vkCmdPushDescriptorSetWithTemplate)(cb, t, layout, set, data);
-  d->fn[0].vkCmdPushDescriptorSetWithTemplate(cb, t, layout, set, data);
-  if (!d->mirror) return;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    d->fn[g].vkCmdPushDescriptorSetWithTemplate(c.h(cb), c.h(t), c.h(layout), set, translate_template_data(c, t, data));
-  }
-}
-
-VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushDescriptorSetWithTemplate2(VkCommandBuffer cb,
-                                                                   const VkPushDescriptorSetWithTemplateInfo* info) {
-  Dev* d = dev_of(cb);
-  if (!d) return FB(vkCmdPushDescriptorSetWithTemplate2)(cb, info);
-  d->fn[0].vkCmdPushDescriptorSetWithTemplate2(cb, info);
-  if (!d->mirror) return;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkPushDescriptorSetWithTemplateInfo i = *info;
-    i.pNext = c.chain(i.pNext);
-    i.descriptorUpdateTemplate = c.h(info->descriptorUpdateTemplate);
-    i.layout = c.h(info->layout);
-    i.pData = translate_template_data(c, info->descriptorUpdateTemplate, info->pData);
-    d->fn[g].vkCmdPushDescriptorSetWithTemplate2(c.h(cb), &i);
-  }
 }
 
 }  // extern "C"
