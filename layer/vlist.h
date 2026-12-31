@@ -32,7 +32,7 @@ class VList : public VChild<ID3D12GraphicsCommandList10> {
   // other GPUs replay them, so data the application uploads in that frame
   // (vertex buffers, texture atlases) also reaches the GPUs that render later
   // frames. Draws and dispatches are never replayed.
-  std::vector<std::function<void(ID3D12GraphicsCommandList*)>> replay_[kMaxGpus];
+  std::vector<std::function<HRESULT(ID3D12GraphicsCommandList*)>> replay_[kMaxGpus];
   bool replay_wanted() const { return config().mode == Mode::AFR && dev_->n() > 1; }
 
   D3D12_COMMAND_LIST_TYPE STDMETHODCALLTYPE GetType() override { return type_; }
@@ -135,6 +135,8 @@ class VList : public VChild<ID3D12GraphicsCommandList10> {
   bool supports(REFIID riid) override;
   void on_name() override;
   void note_readback(ID3D12Resource* r);
+  void atomic_copy(bool wide, ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff,
+                   UINT n, ID3D12Resource* const* deps, const D3D12_SUBRESOURCE_RANGE_UINT64* ranges);
 };
 
 }  // namespace vyrl

@@ -4,6 +4,7 @@
 
 #include <intrin.h>
 
+#include <bit>
 #include <cstring>
 
 namespace vyrl {
@@ -259,21 +260,24 @@ static bool tearing_wanted(IDXGIFactory5* f, DXGI_SWAP_EFFECT e) {
 }
 
 // ===========================================================================
+#define CHECK_DXGI(call)                                \
+  do {                                                  \
+    HRESULT checked_hr = (call);                        \
+    if (FAILED(checked_hr)) return checked_hr;          \
+  } while (0)
+
 class VSwapChain : public DBase<IDXGISwapChain4> {
  public:
-  VSwapChain(ComPtr<IDXGISwapChain4> real, VQueue* q, IDXGIFactory* f)
-      : real_(real), q_(q), factory_(f), tear_(real.Get()) {
+  VSwapChain(ComPtr<IDXGISwapChain4> real, VQueue* q, IDXGIFactory* f, const DXGI_SWAP_CHAIN_DESC1& d)
+      : real_(real), q_(q), factory_(f), tear_(real.Get()), buffer_count_(d.BufferCount) {
     q_->AddRef();
     dev_ = q_->vdev();
     dev_->AddRef();
-    DXGI_SWAP_CHAIN_DESC1 d{};
-    real_->GetDesc1(&d);
-    bufs_.assign(d.BufferCount, nullptr);
     VLOG("swap chain created: %ux%u, %u buffers, format %d, tearing %d", d.Width, d.Height, d.BufferCount,
          int(d.Format), int(tear_.on));
   }
   ~VSwapChain() override {
-    drain();
+    if (FAILED(drain())) VLOG("failed to drain swap chain queues during destruction");
     release_buffers();
     q_->Release();
     dev_->Release();
@@ -286,21 +290,21 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
   // ---- IDXGISwapChain
   HRESULT STDMETHODCALLTYPE Present(UINT sync, UINT flags) override {
     if (flags & DXGI_PRESENT_TEST) return real_->Present(sync, flags);
-    int g = before_present();
+    int g;
+    CHECK_DXGI(before_present(g));
     maybe_capture(g);
-    note_present();
     HRESULT hr = real_->Present(sync, tear_.present_flags(sync, flags));
-    if (FAILED(hr)) dev_->report_removal("Present");
-    dev_->advance_frame(g);
-    return hr;
+    return after_present(hr, g);
   }
   HRESULT STDMETHODCALLTYPE GetBuffer(UINT i, REFIID riid, void** pp) override {
-    if (i >= bufs_.size()) return DXGI_ERROR_INVALID_CALL;
+    if (!pp) return E_POINTER;
+    *pp = nullptr;
+    if (i >= buffer_count_) return DXGI_ERROR_INVALID_CALL;
     if (!bufs_[i]) {
       ComPtr<ID3D12Resource> r;
       HRESULT hr = real_->GetBuffer(i, IID_PPV_ARGS(&r));
       if (FAILED(hr)) return hr;
-      bufs_[i] = dev_->wrap_backbuffer(r, q_->separate_present);
+      CHECK_DXGI(dev_->wrap_backbuffer(r, q_->separate_present, &bufs_[i]));
     }
     return bufs_[i]->QueryInterface(riid, pp);
   }
@@ -312,10 +316,11 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
   HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL* f, IDXGIOutput** o) override { return real_->GetFullscreenState(f, o); }
   HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC* d) override { return real_->GetDesc(d); }
   HRESULT STDMETHODCALLTYPE ResizeBuffers(UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl) override {
-    drain();
+    if (n > DXGI_MAX_SWAP_CHAIN_BUFFERS) return DXGI_ERROR_INVALID_CALL;
+    CHECK_DXGI(drain());
     release_buffers();
     HRESULT hr = real_->ResizeBuffers(n, w, h, f, tear_.resize_flags(fl));
-    reset_after_resize();
+    if (SUCCEEDED(hr)) reset_after_resize(n);
     return hr;
   }
   HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC* p) override { return real_->ResizeTarget(p); }
@@ -331,12 +336,11 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
   HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID r, void** p) override { return real_->GetCoreWindow(r, p); }
   HRESULT STDMETHODCALLTYPE Present1(UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* p) override {
     if (flags & DXGI_PRESENT_TEST) return real_->Present1(sync, flags, p);
-    int g = before_present();
+    int g;
+    CHECK_DXGI(before_present(g));
     maybe_capture(g);
-    note_present();
     HRESULT hr = real_->Present1(sync, tear_.present_flags(sync, flags), p);
-    dev_->advance_frame(g);
-    return hr;
+    return after_present(hr, g);
   }
   BOOL STDMETHODCALLTYPE IsTemporaryMonoSupported() override { return real_->IsTemporaryMonoSupported(); }
   HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput** o) override { return real_->GetRestrictToOutput(o); }
@@ -360,14 +364,17 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
   HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE c) override { return real_->SetColorSpace1(c); }
   HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl, const UINT* masks,
                                            IUnknown* const* queues) override {
-    drain();
+    if (n > DXGI_MAX_SWAP_CHAIN_BUFFERS) return DXGI_ERROR_INVALID_CALL;
+    CHECK_DXGI(drain());
     release_buffers();
-    UINT count = n ? n : UINT(bufs_.size());
-    std::vector<IUnknown*> pq(count, q_->present_q.Get());
-    std::vector<UINT> pm(count, 1);
-    HRESULT hr = real_->ResizeBuffers1(n, w, h, f, tear_.resize_flags(fl), masks ? pm.data() : nullptr,
-                                       queues ? pq.data() : nullptr);
-    reset_after_resize();
+    UINT count = n ? n : buffer_count_;
+    IUnknown* pq[DXGI_MAX_SWAP_CHAIN_BUFFERS];
+    UINT pm[DXGI_MAX_SWAP_CHAIN_BUFFERS];
+    std::fill_n(pq, count, q_->present_q.Get());
+    std::fill_n(pm, count, 1u);
+    HRESULT hr = real_->ResizeBuffers1(n, w, h, f, tear_.resize_flags(fl), masks ? pm : nullptr,
+                                       queues ? pq : nullptr);
+    if (SUCCEEDED(hr)) reset_after_resize(n);
     return hr;
   }
   // ---- IDXGISwapChain4
@@ -396,7 +403,7 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     ComPtr<ID3D12Heap> heap0, heapg;
     Slot slots[2];
     ComPtr<ID3D12Fence> x_g, x_0;        // GPU g -> GPU0 "copied to staging"
-    ComPtr<ID3D12Fence> done_0, done_g;  // GPU0 -> GPU g "staging consumed"
+    ComPtr<ID3D12Fence> done_0;  // the CPU checks for slot reuse on GPU0
     UINT64 xv = 0, dv = 0;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
     UINT64 k = 0;
@@ -406,46 +413,51 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     for (auto*& b : bufs_)
       if (b) { b->Release(); b = nullptr; }
   }
-  void reset_after_resize() {
-    DXGI_SWAP_CHAIN_DESC1 d{};
-    real_->GetDesc1(&d);
-    bufs_.assign(d.BufferCount, nullptr);
+  void reset_after_resize(UINT count) {
+    if (count) buffer_count_ = count;  // zero preserves the existing count
     for (auto& l : links_) l = Link{};
   }
-  void drain() {
+  HRESULT drain() {
     // Wait for every physical queue (and the present queue) to go idle.
-    for (int g = 0; g < dev_->n(); ++g) wait_queue(dev_->d(g), q_->q[g].Get());
-    if (q_->present_q) wait_queue(dev_->d(0), q_->present_q.Get());
+    HRESULT result = S_OK;
+    for (int g = 0; g < dev_->n(); ++g) {
+      HRESULT hr = wait_queue(dev_->d(g), q_->q[g].Get());
+      if (FAILED(hr)) result = hr;
+    }
+    if (q_->separate_present) CHECK_DXGI(wait_queue(dev_->d(0), q_->present_q.Get()));
+    return result;
   }
-  static void wait_queue(ID3D12Device* d, ID3D12CommandQueue* q) {
+  static HRESULT wait_value(ID3D12Fence* fence, UINT64 value) {
+    if (fence->GetCompletedValue() < value) CHECK_DXGI(fence->SetEventOnCompletion(value, nullptr));
+    return fence->GetCompletedValue() == UINT64_MAX ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
+  }
+  static HRESULT wait_queue(ID3D12Device* d, ID3D12CommandQueue* q) {
     ComPtr<ID3D12Fence> f;
-    d->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&f));
-    q->Signal(f.Get(), 1);
-    HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    f->SetEventOnCompletion(1, e);
-    WaitForSingleObject(e, INFINITE);
-    CloseHandle(e);
+    CHECK_DXGI(d->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&f)));
+    CHECK_DXGI(q->Signal(f.Get(), 1));
+    return wait_value(f.Get(), 1);
   }
 
-  bool init_link(int g, ID3D12Resource* bb0) {
-    Link& L = links_[g];
-    if (L.ready) return true;
+  HRESULT init_link(int g, ID3D12Resource* bb0) {
+    if (links_[g].ready) return S_OK;
+    Link L;
     ID3D12Device* d0 = dev_->d(0);
     ID3D12Device* dg = dev_->d(g);
     D3D12_RESOURCE_DESC bd = bb0->GetDesc();
     UINT64 total = 0;
     d0->GetCopyableFootprints(&bd, 0, 1, 0, &L.fp, nullptr, nullptr, &total);
+    if (!total || total > UINT64_MAX / 2 - 65535) return E_INVALIDARG;
     UINT64 slot = (total + 65535) & ~65535ull;
     D3D12_HEAP_DESC hd{};
     hd.SizeInBytes = slot * 2;
     hd.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
     hd.Flags = D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER;
-    if (FAILED(d0->CreateHeap(&hd, IID_PPV_ARGS(&L.heap0)))) return false;
+    CHECK_DXGI(d0->CreateHeap(&hd, IID_PPV_ARGS(&L.heap0)));
     HANDLE h = nullptr;
-    d0->CreateSharedHandle(L.heap0.Get(), nullptr, GENERIC_ALL, nullptr, &h);
+    CHECK_DXGI(d0->CreateSharedHandle(L.heap0.Get(), nullptr, GENERIC_ALL, nullptr, &h));
     HRESULT hr = dg->OpenSharedHandle(h, IID_PPV_ARGS(&L.heapg));
     CloseHandle(h);
-    if (FAILED(hr)) return false;
+    if (FAILED(hr)) return hr;
     D3D12_RESOURCE_DESC rd{};
     rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
     rd.Width = slot;
@@ -457,27 +469,33 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER;
     for (int s = 0; s < 2; ++s) {
       Slot& S = L.slots[s];
-      d0->CreatePlacedResource(L.heap0.Get(), s * slot, &rd, D3D12_RESOURCE_STATE_COPY_SOURCE, nullptr, IID_PPV_ARGS(&S.buf_dst));
-      dg->CreatePlacedResource(L.heapg.Get(), s * slot, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&S.buf_src));
-      dg->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&S.alloc_src));
-      dg->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, S.alloc_src.Get(), nullptr, IID_PPV_ARGS(&S.list_src));
-      S.list_src->Close();
-      d0->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&S.alloc_dst));
-      d0->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, S.alloc_dst.Get(), nullptr, IID_PPV_ARGS(&S.list_dst));
-      S.list_dst->Close();
+      CHECK_DXGI(d0->CreatePlacedResource(L.heap0.Get(), s * slot, &rd, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                          nullptr, IID_PPV_ARGS(&S.buf_dst)));
+      CHECK_DXGI(dg->CreatePlacedResource(L.heapg.Get(), s * slot, &rd, D3D12_RESOURCE_STATE_COPY_DEST,
+                                          nullptr, IID_PPV_ARGS(&S.buf_src)));
+      CHECK_DXGI(dg->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&S.alloc_src)));
+      CHECK_DXGI(dg->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, S.alloc_src.Get(), nullptr,
+                                       IID_PPV_ARGS(&S.list_src)));
+      CHECK_DXGI(S.list_src->Close());
+      CHECK_DXGI(d0->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&S.alloc_dst)));
+      CHECK_DXGI(d0->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, S.alloc_dst.Get(), nullptr,
+                                       IID_PPV_ARGS(&S.list_dst)));
+      CHECK_DXGI(S.list_dst->Close());
     }
     auto share = [&](ID3D12Device* a, ID3D12Device* b, ComPtr<ID3D12Fence>& fa, ComPtr<ID3D12Fence>& fb) {
-      a->CreateFence(0, D3D12_FENCE_FLAG_SHARED | D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER, IID_PPV_ARGS(&fa));
+      CHECK_DXGI(a->CreateFence(0, D3D12_FENCE_FLAG_SHARED | D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER, IID_PPV_ARGS(&fa)));
       HANDLE fh = nullptr;
-      a->CreateSharedHandle(fa.Get(), nullptr, GENERIC_ALL, nullptr, &fh);
-      b->OpenSharedHandle(fh, IID_PPV_ARGS(&fb));
+      CHECK_DXGI(a->CreateSharedHandle(fa.Get(), nullptr, GENERIC_ALL, nullptr, &fh));
+      HRESULT opened = b->OpenSharedHandle(fh, IID_PPV_ARGS(&fb));
       CloseHandle(fh);
+      return opened;
     };
-    share(dg, d0, L.x_g, L.x_0);
-    share(d0, dg, L.done_0, L.done_g);
-    L.ready = L.x_0 && L.done_g;
+    CHECK_DXGI(share(dg, d0, L.x_g, L.x_0));
+    CHECK_DXGI(d0->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&L.done_0)));
+    L.ready = true;
+    links_[g] = std::move(L);
     VLOG("cross-adapter composite link GPU%d -> GPU0 ready (%llu bytes per frame)", g, (unsigned long long)total);
-    return L.ready;
+    return S_OK;
   }
 
   static D3D12_RESOURCE_BARRIER tr(ID3D12Resource* r, D3D12_RESOURCE_STATES a, D3D12_RESOURCE_STATES b) {
@@ -490,48 +508,45 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     return x;
   }
 
-  // Returns the GPU that rendered the frame being presented, after queuing
-  // whatever is needed so the image is in GPU0's real back buffer.
-  int before_present() {
-    std::lock_guard<std::mutex> lk(q_->mu);
-    uint32_t mask = dev_->targets();
-    int g = 0;
-    if (!(mask & 1u)) {
-      for (int i = 1; i < dev_->n(); ++i)
-        if (mask & (1u << i)) { g = i; break; }
+  HRESULT after_present(HRESULT hr, int g) {
+    // A nonblocking Present can be retried. Keep the same frame and GPU
+    // until DXGI actually accepts it.
+    if (SUCCEEDED(hr)) {
+      note_present();
+      dev_->advance_frame(g);
+    } else if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+      dev_->report_removal("Present");
     }
+    return hr;
+  }
+
+  HRESULT before_present(int& g) {
+    std::lock_guard<std::mutex> lk(q_->mu);
+    if (FAILED(q_->submission_error)) return q_->submission_error;
+    g = std::countr_zero(dev_->targets());
     UINT idx = real_->GetCurrentBackBufferIndex();
+    if (idx >= buffer_count_) return DXGI_ERROR_INVALID_CALL;
     q_->timer_poll();
     if (g == 0) {
       q_->timer_end(0);
-      // Present queue waits for GPU0's frame work.
-      q_->q[0]->Signal(q_->progress[0].Get(), ++q_->progress_v[0]);
-      q_->present_q->Wait(q_->progress[0].Get(), q_->progress_v[0]);
-      if (q_->separate_present && bufs_[idx]) local_copy(bufs_[idx]);
-      return 0;
+      CHECK_DXGI(q_->order_present());
+      if (q_->separate_present && bufs_[idx]) return local_copy(bufs_[idx]);
+      return S_OK;
     }
-    ComPtr<ID3D12Resource> tmp;
-    if (!bufs_[idx]) {
-      // The app never fetched this buffer through us; nothing to composite.
-      return g;
-    }
+    if (!bufs_[idx]) return S_OK;
     VResource* bb = bufs_[idx];
-    if (!init_link(g, bb->real_bb_ ? bb->real_bb_.Get() : bb->r[0].Get())) {
-      VLOG("composite link init failed; frame presented from GPU0 copy");
-      return g;
+    HRESULT hr = init_link(g, bb->real_bb_ ? bb->real_bb_.Get() : bb->r[0].Get());
+    if (FAILED(hr)) {
+      VLOG("composite link initialization failed on GPU%d: 0x%08lx", g, (unsigned long)hr);
+      return hr;
     }
     Link& L = links_[g];
     Slot& S = L.slots[L.k++ % 2];
     // Slot reuse: make sure GPU0 consumed it (normally long done).
-    if (S.last_use && L.done_0->GetCompletedValue() < S.last_use) {
-      HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-      L.done_0->SetEventOnCompletion(S.last_use, e);
-      WaitForSingleObject(e, INFINITE);
-      CloseHandle(e);
-    }
+    if (S.last_use) CHECK_DXGI(wait_value(L.done_0.Get(), S.last_use));
     // GPU g: back buffer -> cross-adapter staging (row-major footprint).
-    S.alloc_src->Reset();
-    S.list_src->Reset(S.alloc_src.Get(), nullptr);
+    CHECK_DXGI(S.alloc_src->Reset());
+    CHECK_DXGI(S.list_src->Reset(S.alloc_src.Get(), nullptr));
     auto b1 = tr(bb->r[g].Get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
     S.list_src->ResourceBarrier(1, &b1);
     D3D12_TEXTURE_COPY_LOCATION dst{S.buf_src.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
@@ -541,15 +556,10 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     S.list_src->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     auto b2 = tr(bb->r[g].Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT);
     S.list_src->ResourceBarrier(1, &b2);
-    S.list_src->Close();
-    ID3D12CommandList* ls[] = {S.list_src.Get()};
-    q_->q[g]->ExecuteCommandLists(1, ls);
-    q_->timer_end(g);  // frame cost on GPU g includes the cross-adapter copy
-    q_->q[g]->Signal(L.x_g.Get(), ++L.xv);
-    // GPU0 present queue: staging -> real back buffer, then Present.
-    q_->present_q->Wait(L.x_0.Get(), L.xv);
-    S.alloc_dst->Reset();
-    S.list_dst->Reset(S.alloc_dst.Get(), nullptr);
+    CHECK_DXGI(S.list_src->Close());
+    // Finish recording both sides before scheduling either of them.
+    CHECK_DXGI(S.alloc_dst->Reset());
+    CHECK_DXGI(S.list_dst->Reset(S.alloc_dst.Get(), nullptr));
     ID3D12Resource* target = bb->real_bb_ ? bb->real_bb_.Get() : bb->r[0].Get();
     auto b3 = tr(target, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
     S.list_dst->ResourceBarrier(1, &b3);
@@ -560,13 +570,20 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     S.list_dst->CopyTextureRegion(&d0, 0, 0, 0, &s0, nullptr);
     auto b4 = tr(target, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
     S.list_dst->ResourceBarrier(1, &b4);
-    S.list_dst->Close();
+    CHECK_DXGI(S.list_dst->Close());
+    ID3D12CommandList* ls[] = {S.list_src.Get()};
+    q_->q[g]->ExecuteCommandLists(1, ls);
+    q_->timer_end(g);  // frame cost on GPU g includes the cross-adapter copy
+    // After submission a failed signal leaves no safe reuse point for the
+    // slot. Stop this queue instead of resetting an in-flight allocator.
+    CHECK_DXGI(q_->submission_error = q_->q[g]->Signal(L.x_g.Get(), ++L.xv));
+    CHECK_DXGI(q_->submission_error = q_->present_q->Wait(L.x_0.Get(), L.xv));
     ID3D12CommandList* ld[] = {S.list_dst.Get()};
     q_->present_q->ExecuteCommandLists(1, ld);
-    q_->present_q->Signal(L.done_0.Get(), ++L.dv);
+    CHECK_DXGI(q_->submission_error = q_->present_q->Signal(L.done_0.Get(), ++L.dv));
     S.last_use = L.dv;
     stats().composite_copies++;
-    return g;
+    return S_OK;
   }
 
   // GPU0 offscreen copy -> real back buffer on the present queue.
@@ -578,25 +595,22 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
   LocalSlot local_[4];
   UINT64 local_k_ = 0, local_v_ = 0;
   ComPtr<ID3D12Fence> local_fence_;
-  void local_copy(VResource* bb) {
+  HRESULT local_copy(VResource* bb) {
     ID3D12Device* d0 = dev_->d(0);
     if (!local_fence_) {
-      d0->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&local_fence_));
+      ComPtr<ID3D12Fence> fence;
+      CHECK_DXGI(d0->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
       for (auto& s : local_) {
-        d0->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&s.a));
-        d0->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, s.a.Get(), nullptr, IID_PPV_ARGS(&s.l));
-        s.l->Close();
+        CHECK_DXGI(d0->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&s.a)));
+        CHECK_DXGI(d0->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, s.a.Get(), nullptr, IID_PPV_ARGS(&s.l)));
+        CHECK_DXGI(s.l->Close());
       }
+      local_fence_ = std::move(fence);
     }
     LocalSlot& s = local_[local_k_++ % 4];
-    if (s.last && local_fence_->GetCompletedValue() < s.last) {
-      HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-      local_fence_->SetEventOnCompletion(s.last, e);
-      WaitForSingleObject(e, INFINITE);
-      CloseHandle(e);
-    }
-    s.a->Reset();
-    s.l->Reset(s.a.Get(), nullptr);
+    if (s.last) CHECK_DXGI(wait_value(local_fence_.Get(), s.last));
+    CHECK_DXGI(s.a->Reset());
+    CHECK_DXGI(s.l->Reset(s.a.Get(), nullptr));
     D3D12_RESOURCE_BARRIER b[2] = {tr(bb->r[0].Get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE),
                                    tr(bb->real_bb_.Get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST)};
     s.l->ResourceBarrier(2, b);
@@ -604,11 +618,12 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     D3D12_RESOURCE_BARRIER c[2] = {tr(bb->r[0].Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT),
                                    tr(bb->real_bb_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT)};
     s.l->ResourceBarrier(2, c);
-    s.l->Close();
+    CHECK_DXGI(s.l->Close());
     ID3D12CommandList* ls[] = {s.l.Get()};
     q_->present_q->ExecuteCommandLists(1, ls);
-    q_->present_q->Signal(local_fence_.Get(), ++local_v_);
+    CHECK_DXGI(q_->submission_error = q_->present_q->Signal(local_fence_.Get(), ++local_v_));
     s.last = local_v_;
+    return S_OK;
   }
 
   // Verification: copy the image about to be presented to the CPU, hash it
@@ -616,10 +631,16 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
   void maybe_capture(int g) {
     if (config().capture_frame < 0 || (long long)dev_->frame() != config().capture_frame) return;
     UINT idx = real_->GetCurrentBackBufferIndex();
-    if (!bufs_[idx]) return;
+    if (idx >= buffer_count_ || !bufs_[idx]) return;
     ID3D12Resource* bb = bufs_[idx]->real_bb_ ? bufs_[idx]->real_bb_.Get() : bufs_[idx]->r[0].Get();
     ID3D12Device* d0 = dev_->d(0);
     D3D12_RESOURCE_DESC bd = bb->GetDesc();
+    const bool bgra = bd.Format == DXGI_FORMAT_B8G8R8A8_UNORM || bd.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
+                      bd.Format == DXGI_FORMAT_B8G8R8X8_UNORM || bd.Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
+    if (!bgra && bd.Format != DXGI_FORMAT_R8G8B8A8_UNORM && bd.Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) {
+      VLOG("capture skipped: unsupported swap chain format %d", int(bd.Format));
+      return;
+    }
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
     UINT64 total = 0;
     d0->GetCopyableFootprints(&bd, 0, 1, 0, &fp, nullptr, nullptr, &total);
@@ -638,8 +659,12 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     if (FAILED(d0->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                            IID_PPV_ARGS(&rb))))
       return;
-    d0->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&a));
-    d0->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, a.Get(), nullptr, IID_PPV_ARGS(&l));
+    if (FAILED(d0->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&f))) ||
+        FAILED(d0->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&a))) ||
+        FAILED(d0->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, a.Get(), nullptr, IID_PPV_ARGS(&l)))) {
+      VLOG("could not initialize capture resources");
+      return;
+    }
     auto b1 = tr(bb, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
     l->ResourceBarrier(1, &b1);
     D3D12_TEXTURE_COPY_LOCATION dst{rb.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
@@ -649,41 +674,48 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     l->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     auto b2 = tr(bb, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT);
     l->ResourceBarrier(1, &b2);
-    l->Close();
+    if (FAILED(l->Close())) return;
     ID3D12CommandList* ls[] = {l.Get()};
     q_->present_q->ExecuteCommandLists(1, ls);
-    d0->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&f));
-    q_->present_q->Signal(f.Get(), 1);
-    HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    f->SetEventOnCompletion(1, e);
-    WaitForSingleObject(e, INFINITE);
-    CloseHandle(e);
+    if (FAILED(q_->present_q->Signal(f.Get(), 1)) || FAILED(wait_value(f.Get(), 1))) {
+      VLOG("could not complete capture");
+      return;
+    }
     BYTE* m = nullptr;
     D3D12_RANGE r{0, SIZE_T(total)};
-    if (FAILED(rb->Map(0, &r, reinterpret_cast<void**>(&m)))) return;
+    if (FAILED(rb->Map(0, &r, reinterpret_cast<void**>(&m))) || !m) return;
     const UINT W = UINT(bd.Width), H = bd.Height;
     unsigned long long hash = 0;
-    std::vector<BYTE> img(size_t(W) * H * 4);
+    std::vector<BYTE> img;
+    try {
+      img.resize(size_t(W) * H * 4);
+    } catch (const std::bad_alloc&) {
+      rb->Unmap(0, nullptr);
+      VLOG("insufficient memory for frame capture");
+      return;
+    }
     for (UINT y = 0; y < H; ++y)
       for (UINT x = 0; x < W; ++x) {
-        const BYTE* s = m + y * fp.Footprint.RowPitch + x * 4;
+        const BYTE* s = m + fp.Offset + size_t(y) * fp.Footprint.RowPitch + x * 4;
         BYTE* d = &img[(size_t(H - 1 - y) * W + x) * 4];
-        d[0] = s[2]; d[1] = s[1]; d[2] = s[0]; d[3] = 255;
+        d[0] = s[bgra ? 0 : 2]; d[1] = s[1]; d[2] = s[bgra ? 2 : 0]; d[3] = 255;
         hash = hash * 1099511628211ull ^ (s[0] | (s[1] << 8) | (s[2] << 16));
       }
     rb->Unmap(0, nullptr);
     wchar_t exe[MAX_PATH];
-    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (!len || len >= MAX_PATH) return;
     std::wstring path = exe;
     path = path.substr(0, path.find_last_of(L"\\/") + 1) + L"vyrgpu_capture.bmp";
     FILE* fo = _wfopen(path.c_str(), L"wb");
-    if (fo) {
-      BITMAPFILEHEADER bh{0x4D42, DWORD(54 + img.size()), 0, 0, 54};
-      BITMAPINFOHEADER bi{40, LONG(W), LONG(H), 1, 32, BI_RGB, DWORD(img.size()), 0, 0, 0, 0};
-      fwrite(&bh, sizeof(bh), 1, fo);
-      fwrite(&bi, sizeof(bi), 1, fo);
-      fwrite(img.data(), 1, img.size(), fo);
-      fclose(fo);
+    BITMAPFILEHEADER bh{0x4D42, DWORD(54 + img.size()), 0, 0, 54};
+    BITMAPINFOHEADER bi{40, LONG(W), LONG(H), 1, 32, BI_RGB, DWORD(img.size()), 0, 0, 0, 0};
+    bool written = fo && fwrite(&bh, sizeof(bh), 1, fo) == 1 && fwrite(&bi, sizeof(bi), 1, fo) == 1 &&
+                   fwrite(img.data(), 1, img.size(), fo) == img.size();
+    if (fo && fclose(fo) != 0) written = false;
+    if (!written) {
+      VLOG("could not save frame capture");
+      return;
     }
     stats().capture_frame = (long long)dev_->frame();
     stats().capture_gpu = g;
@@ -697,7 +729,8 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
   VDevice* dev_;
   ComPtr<IDXGIFactory> factory_;
   Tearing tear_;
-  std::vector<VResource*> bufs_;
+  UINT buffer_count_;
+  VResource* bufs_[DXGI_MAX_SWAP_CHAIN_BUFFERS] = {};
   Link links_[kMaxGpus];
 };
 
@@ -800,7 +833,7 @@ class VFactory : public DBase<IDXGIFactory7> {
     if (wraps(vq) && tearing_wanted(real_.Get(), dd.SwapEffect)) dd.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
     DXGI_SWAP_CHAIN_DESC* desc = &dd;
     if (!vq) return pass(real_->CreateSwapChain(dev, desc, pp), reinterpret_cast<void**>(pp), __uuidof(IDXGISwapChain));
-    vq->enable_presentation();
+    CHECK_DXGI(vq->enable_presentation());
     ComPtr<IDXGISwapChain> sc;
     HRESULT hr = real_->CreateSwapChain(vq->present_q.Get(), desc, &sc);
     if (FAILED(hr)) return hr;
@@ -831,7 +864,7 @@ class VFactory : public DBase<IDXGIFactory7> {
     const DXGI_SWAP_CHAIN_DESC1* d = &dd;
     if (!vq) return pass(real_->CreateSwapChainForHwnd(dev, hwnd, d, fs, o, pp), reinterpret_cast<void**>(pp),
                          __uuidof(IDXGISwapChain1));
-    vq->enable_presentation();
+    CHECK_DXGI(vq->enable_presentation());
     ComPtr<IDXGISwapChain1> sc;
     HRESULT hr = real_->CreateSwapChainForHwnd(vq->present_q.Get(), hwnd, d, fs, o, &sc);
     if (FAILED(hr)) return hr;
@@ -842,7 +875,7 @@ class VFactory : public DBase<IDXGIFactory7> {
     VQueue* vq = as_vqueue(dev);
     if (!vq) return pass(real_->CreateSwapChainForCoreWindow(dev, w, d, o, pp), reinterpret_cast<void**>(pp),
                          __uuidof(IDXGISwapChain1));
-    vq->enable_presentation();
+    CHECK_DXGI(vq->enable_presentation());
     ComPtr<IDXGISwapChain1> sc;
     HRESULT hr = real_->CreateSwapChainForCoreWindow(vq->present_q.Get(), w, d, o, &sc);
     if (FAILED(hr)) return hr;
@@ -870,7 +903,7 @@ class VFactory : public DBase<IDXGIFactory7> {
     VQueue* vq = as_vqueue(dev);
     if (!vq) return pass(real_->CreateSwapChainForComposition(dev, d, o, pp), reinterpret_cast<void**>(pp),
                          __uuidof(IDXGISwapChain1));
-    vq->enable_presentation();
+    CHECK_DXGI(vq->enable_presentation());
     ComPtr<IDXGISwapChain1> sc;
     HRESULT hr = real_->CreateSwapChainForComposition(vq->present_q.Get(), d, o, &sc);
     if (FAILED(hr)) return hr;
@@ -955,10 +988,16 @@ class VFactory : public DBase<IDXGIFactory7> {
     return h2;
   }
   HRESULT wrap(IUnknown* sc, VQueue* vq, void** pp, REFIID riid) {
+    if (!pp) return E_POINTER;
+    *pp = nullptr;
     ComPtr<IDXGISwapChain4> s4;
     HRESULT hr = sc->QueryInterface(IID_PPV_ARGS(&s4));
     if (FAILED(hr)) return hr;
-    auto* v = new VSwapChain(s4, vq, this);
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    CHECK_DXGI(s4->GetDesc1(&desc));
+    if (!desc.BufferCount || desc.BufferCount > DXGI_MAX_SWAP_CHAIN_BUFFERS) return DXGI_ERROR_INVALID_CALL;
+    auto* v = new (std::nothrow) VSwapChain(s4, vq, this, desc);
+    if (!v) return E_OUTOFMEMORY;
     hr = v->QueryInterface(riid, pp);
     v->Release();
     return hr;
@@ -975,5 +1014,7 @@ HRESULT wrap_factory(IUnknown* real, REFIID riid, void** pp) {
   v->Release();
   return hr;
 }
+
+#undef CHECK_DXGI
 
 }  // namespace vyrl

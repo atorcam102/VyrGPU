@@ -46,20 +46,32 @@ static void dropped(const char* what) {
 // ---- 1 ----------------------------------------------------------------------
 void VList::AtomicCopyBufferUINT(ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff, UINT n,
                                  ID3D12Resource* const* deps, const D3D12_SUBRESOURCE_RANGE_UINT64* ranges) {
-  has_copy_ = true;
-  std::vector<ID3D12Resource*> d(n);
-  FOR_G {
-    for (UINT i = 0; i < n; ++i) d[i] = R(deps[i], g);
-    lv<ID3D12GraphicsCommandList1>(1, g)->AtomicCopyBufferUINT(R(dst, g), doff, R(src, g), soff, n, d.data(), ranges);
-  }
+  atomic_copy(false, dst, doff, src, soff, n, deps, ranges);
 }
 void VList::AtomicCopyBufferUINT64(ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff, UINT n,
                                    ID3D12Resource* const* deps, const D3D12_SUBRESOURCE_RANGE_UINT64* ranges) {
+  atomic_copy(true, dst, doff, src, soff, n, deps, ranges);
+}
+void VList::atomic_copy(bool wide, ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff,
+                        UINT n, ID3D12Resource* const* deps, const D3D12_SUBRESOURCE_RANGE_UINT64* ranges) {
   has_copy_ = true;
-  std::vector<ID3D12Resource*> d(n);
+  note_readback(dst);
+  auto copy = wide ? &ID3D12GraphicsCommandList1::AtomicCopyBufferUINT64
+                   : &ID3D12GraphicsCommandList1::AtomicCopyBufferUINT;
+  std::vector<D3D12_SUBRESOURCE_RANGE_UINT64> saved;
+  if (replay_wanted() && n) saved.assign(ranges, ranges + n);
+  std::vector<ID3D12Resource*> resources(n);
   FOR_G {
-    for (UINT i = 0; i < n; ++i) d[i] = R(deps[i], g);
-    lv<ID3D12GraphicsCommandList1>(1, g)->AtomicCopyBufferUINT64(R(dst, g), doff, R(src, g), soff, n, d.data(), ranges);
+    auto* d = R(dst, g);
+    auto* s = R(src, g);
+    for (UINT i = 0; i < n; ++i) resources[i] = R(deps[i], g);
+    (lv<ID3D12GraphicsCommandList1>(1, g)->*copy)(d, doff, s, soff, n, resources.data(), ranges);
+    if (replay_wanted()) replay_[g].push_back([=](ID3D12GraphicsCommandList* c) {
+      ComPtr<ID3D12GraphicsCommandList1> c1;
+      HRESULT hr = c->QueryInterface(IID_PPV_ARGS(&c1));
+      if (SUCCEEDED(hr)) (c1.Get()->*copy)(d, doff, s, soff, n, resources.data(), saved.data());
+      return hr;
+    });
   }
 }
 void VList::OMSetDepthBounds(FLOAT a, FLOAT b) { FOR_G lv<ID3D12GraphicsCommandList1>(1, g)->OMSetDepthBounds(a, b); }
@@ -76,11 +88,21 @@ void VList::SetViewInstanceMask(UINT m) { FOR_G lv<ID3D12GraphicsCommandList1>(1
 // ---- 2, 3 -------------------------------------------------------------------
 void VList::WriteBufferImmediate(UINT n, const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER* p,
                                  const D3D12_WRITEBUFFERIMMEDIATE_MODE* m) {
+  if (!n) return;
   has_copy_ = true;
+  for (UINT i = 0; i < n; ++i) note_readback(dev_->resource_at(p[i].Dest));
+  std::vector<D3D12_WRITEBUFFERIMMEDIATE_MODE> modes;
+  if (m && replay_wanted()) modes.assign(m, m + n);
   std::vector<D3D12_WRITEBUFFERIMMEDIATE_PARAMETER> t(p, p + n);
   FOR_G {
     for (UINT i = 0; i < n; ++i) t[i].Dest = dev_->xlate_va(p[i].Dest, g);
     lv<ID3D12GraphicsCommandList2>(2, g)->WriteBufferImmediate(n, t.data(), m);
+    if (replay_wanted()) replay_[g].push_back([=](ID3D12GraphicsCommandList* c) {
+      ComPtr<ID3D12GraphicsCommandList2> c2;
+      HRESULT hr = c->QueryInterface(IID_PPV_ARGS(&c2));
+      if (SUCCEEDED(hr)) c2->WriteBufferImmediate(n, t.data(), modes.empty() ? nullptr : modes.data());
+      return hr;
+    });
   }
 }
 void VList::SetProtectedResourceSession(ID3D12ProtectedResourceSession* s) {
@@ -189,7 +211,9 @@ void VList::Barrier(UINT32 n, const D3D12_BARRIER_GROUP* groups) {
       }
       replay_[g].push_back([r](ID3D12GraphicsCommandList* c) {
         ComPtr<ID3D12GraphicsCommandList7> c7;
-        if (SUCCEEDED(c->QueryInterface(IID_PPV_ARGS(&c7)))) c7->Barrier(UINT32(r->grp.size()), r->grp.data());
+        HRESULT hr = c->QueryInterface(IID_PPV_ARGS(&c7));
+        if (SUCCEEDED(hr)) c7->Barrier(UINT32(r->grp.size()), r->grp.data());
+        return hr;
       });
     }
   }

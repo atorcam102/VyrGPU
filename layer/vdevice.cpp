@@ -3,7 +3,9 @@
 #include "vlist.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
+#include <memory>
 
 namespace vyrl {
 
@@ -16,34 +18,38 @@ static inline ID3D12Resource* R(ID3D12Resource* r, int g) { return r ? V_<VResou
 VResource::VResource(VDevice* d, const D3D12_RESOURCE_DESC& desc, const D3D12_HEAP_PROPERTIES& hp, D3D12_HEAP_FLAGS hf)
     : VChild(d), desc_(desc), heap_props_(hp), heap_flags_(hf) {}
 
-void VResource::finish_init() {
+HRESULT VResource::finish_init() {
+  if (desc_.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) return S_OK;
   const int n = dev_->n();
-  if (desc_.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) {
-    for (int g = 0; g < n; ++g) va_[g] = r[g]->GetGPUVirtualAddress();
-    dev_->register_va(this);
-  }
   D3D12_HEAP_TYPE t = heap_props_.Type;
-  bool cpu_write = t == D3D12_HEAP_TYPE_UPLOAD ||
+  bool cpu_write = t == D3D12_HEAP_TYPE_UPLOAD || t == D3D12_HEAP_TYPE_GPU_UPLOAD ||
                    (t == D3D12_HEAP_TYPE_CUSTOM && heap_props_.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE);
   bool cpu_read = t == D3D12_HEAP_TYPE_READBACK ||
                   (t == D3D12_HEAP_TYPE_CUSTOM && heap_props_.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_BACK);
-  if (desc_.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) cpu_write = cpu_read = false;
   if (cpu_write || cpu_read) {
     shadow_size_ = static_cast<size_t>(desc_.Width);
     D3D12_RANGE none{0, 0};
-    for (int g = 0; g < n; ++g) r[g]->Map(0, cpu_write ? &none : nullptr, &mapped_[g]);
-    if (cpu_write) {
-      upload_ = true;
-      // Write-watched shadow: the application writes here; dirty pages are
-      // propagated to every GPU's copy before each submission.
-      shadow_ = static_cast<uint8_t*>(
-          VirtualAlloc(nullptr, shadow_size_, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE));
-      dev_->register_upload(this);
-    } else {
-      readback_ = true;
-      shadow_ = static_cast<uint8_t*>(VirtualAlloc(nullptr, shadow_size_, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    for (int g = 0; g < n; ++g) {
+      HRESULT hr = r[g]->Map(0, cpu_write ? &none : nullptr, &mapped_[g]);
+      if (FAILED(hr)) return hr;
+      if (!mapped_[g]) return E_FAIL;
     }
+    // Never fall back to GPU0's pointer when a shadow allocation fails.
+    // The application would silently update only one of the buffers.
+    DWORD flags = MEM_RESERVE | MEM_COMMIT | (cpu_write ? MEM_WRITE_WATCH : 0);
+    shadow_ = static_cast<uint8_t*>(VirtualAlloc(nullptr, shadow_size_, flags, PAGE_READWRITE));
+    if (!shadow_) return E_OUTOFMEMORY;
+    upload_ = cpu_write;
+    readback_ = cpu_read;
   }
+  for (int g = 0; g < n; ++g) va_[g] = r[g]->GetGPUVirtualAddress();
+  try {
+    dev_->register_va(this);
+    if (upload_) dev_->register_upload(this);
+  } catch (const std::bad_alloc&) {
+    return E_OUTOFMEMORY;
+  }
+  return S_OK;
 }
 
 VResource::~VResource() {
@@ -60,15 +66,20 @@ void VResource::on_name() {
   name_all(name_, a, dev_->n());
 }
 
-uint64_t VResource::sync_upload() {
-  if (!upload_ || !shadow_) return 0;
+HRESULT VResource::sync_upload(uint64_t& bytes) {
+  // Unmap can race a submission on another thread. Keep the write-watch
+  // reset and the resulting copies together so neither misses the upload.
+  std::lock_guard lk(shadow_mu_);
   const size_t max_pages = shadow_size_ / 4096 + 2;
   static thread_local std::vector<void*> addrs;
-  if (addrs.size() < max_pages) addrs.resize(max_pages);
+  try {
+    if (addrs.size() < max_pages) addrs.resize(max_pages);
+  } catch (const std::bad_alloc&) {
+    return E_OUTOFMEMORY;
+  }
   ULONG_PTR count = max_pages;
   DWORD gran = 4096;
-  if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, shadow_, shadow_size_, addrs.data(), &count, &gran) != 0) return 0;
-  uint64_t bytes = 0;
+  if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, shadow_, shadow_size_, addrs.data(), &count, &gran) != 0) return E_FAIL;
   for (ULONG_PTR i = 0; i < count;) {
     // Coalesce contiguous dirty pages into a single copy.
     uint8_t* start = static_cast<uint8_t*>(addrs[i]);
@@ -82,7 +93,7 @@ uint64_t VResource::sync_upload() {
     bytes += len;
     i = j;
   }
-  return bytes;
+  return S_OK;
 }
 
 HRESULT VResource::Map(UINT sub, const D3D12_RANGE* read, void** data) {
@@ -91,11 +102,13 @@ HRESULT VResource::Map(UINT sub, const D3D12_RANGE* read, void** data) {
     // the primary copy answer (this matches D3D12 error behaviour).
     return r[0]->Map(sub, read, data);
   }
-  if (readback_) {
+  if (sub != 0) return E_INVALIDARG;
+  if (readback_ && (!read || read->End > read->Begin)) {
+    std::lock_guard lk(shadow_mu_);
     int w = last_writer_.load();
     if (w < 0) w = 0;
     size_t b = 0, e = shadow_size_;
-    if (read && read->End > read->Begin) { b = read->Begin; e = std::min<size_t>(read->End, shadow_size_); }
+    if (read) { b = read->Begin; e = std::min<size_t>(read->End, shadow_size_); }
     if (e > b) std::memcpy(shadow_ + b, static_cast<uint8_t*>(mapped_[w]) + b, e - b);
   }
   if (data) *data = shadow_;
@@ -104,7 +117,11 @@ HRESULT VResource::Map(UINT sub, const D3D12_RANGE* read, void** data) {
 
 void VResource::Unmap(UINT sub, const D3D12_RANGE* written) {
   if (!shadow_) { r[0]->Unmap(sub, written); return; }
-  if (upload_) stats().upload_sync_bytes += sync_upload();
+  if (upload_) {
+    uint64_t bytes = 0;
+    if (FAILED(sync_upload(bytes))) VLOG("upload sync failed on unmap, will retry before submission");
+    stats().upload_sync_bytes += bytes;
+  }
 }
 
 HRESULT VResource::WriteToSubresource(UINT, const D3D12_BOX*, const void*, UINT, UINT) {
@@ -138,49 +155,25 @@ HRESULT VAllocator::Reset() {
 // VFence
 UINT64 VFence::GetCompletedValue() {
   UINT64 v = UINT64_MAX;
-  for (int g = 0; g < dev_->n(); ++g) v = std::min(v, f[g]->GetCompletedValue());
+  for (int g = 0; g < dev_->n(); ++g) {
+    UINT64 member = f[g]->GetCompletedValue();
+    if (member == UINT64_MAX) return UINT64_MAX;  // device removal on any member
+    v = std::min(v, member);
+  }
   return v;
 }
 
-namespace {
-struct MultiWait {
-  HANDLE ev[kMaxGpus];
-  int n;
-  HANDLE user;
-};
-void CALLBACK multi_wait_cb(PTP_CALLBACK_INSTANCE, void* ctx) {
-  auto* m = static_cast<MultiWait*>(ctx);
-  WaitForMultipleObjects(m->n, m->ev, TRUE, INFINITE);
-  SetEvent(m->user);
-  for (int i = 0; i < m->n; ++i) CloseHandle(m->ev[i]);
-  delete m;
-}
-}  // namespace
-
 HRESULT VFence::SetEventOnCompletion(UINT64 v, HANDLE e) {
-  const int n = dev_->n();
-  if (n == 1) return f[0]->SetEventOnCompletion(v, e);
+  if (dev_->n() == 1) return f[0]->SetEventOnCompletion(v, e);
   if (!e) {
-    for (int g = 0; g < n; ++g) {
-      if (f[g]->GetCompletedValue() >= v) continue;
-      HANDLE h = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-      f[g]->SetEventOnCompletion(v, h);
-      WaitForSingleObject(h, INFINITE);
-      CloseHandle(h);
+    for (int g = 0; g < dev_->n(); ++g) {
+      HRESULT hr = f[g]->SetEventOnCompletion(v, nullptr);
+      if (FAILED(hr)) return hr;
     }
     return S_OK;
   }
-  if (GetCompletedValue() >= v) { SetEvent(e); return S_OK; }
-  auto* m = new MultiWait{{}, n, e};
-  for (int g = 0; g < n; ++g) {
-    m->ev[g] = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    HRESULT hr = f[g]->SetEventOnCompletion(v, m->ev[g]);
-    if (FAILED(hr)) return hr;
-  }
-  if (!TrySubmitThreadpoolCallback(multi_wait_cb, m, nullptr)) {
-    multi_wait_cb(nullptr, m);
-  }
-  return S_OK;
+  ID3D12Fence* self = this;
+  return dev_->SetEventOnMultipleFenceCompletion(&self, &v, 1, D3D12_MULTIPLE_FENCE_WAIT_FLAG_ALL, e);
 }
 
 HRESULT VFence::Signal(UINT64 v) {
@@ -202,9 +195,10 @@ void VQueue::on_name() {
   name_all(name_, a, dev_->n());
 }
 
-void VQueue::enable_presentation() {
+HRESULT VQueue::enable_presentation() {
   std::lock_guard<std::mutex> lk(mu);
-  if (present_q) return;
+  if (present_q) return S_OK;
+  if (desc_.Type != D3D12_COMMAND_LIST_TYPE_DIRECT) return DXGI_ERROR_INVALID_CALL;
   char v[8] = {};
   bool separate = !(GetEnvironmentVariableA("VYR_PRESENTQ", v, sizeof(v)) && v[0] == '0');
   separate_present = separate;
@@ -212,15 +206,17 @@ void VQueue::enable_presentation() {
     D3D12_COMMAND_QUEUE_DESC pd{};
     pd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     pd.Priority = desc_.Priority;
-    dev_->d(0)->CreateCommandQueue(&pd, IID_PPV_ARGS(&present_q));
-    present_q->SetName(L"VyrGPU present queue [gpu0]");
+    ComPtr<ID3D12CommandQueue> pq;
+    HRESULT hr = dev_->d(0)->CreateCommandQueue(&pd, IID_PPV_ARGS(&pq));
+    if (FAILED(hr)) return hr;
+    hr = dev_->d(0)->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&progress));
+    if (FAILED(hr)) return hr;
+    if (FAILED(pq->SetName(L"VyrGPU present queue [gpu0]"))) VLOG("could not name present queue");
+    present_q = std::move(pq);
   } else {
     present_q = q[0];  // swap chain owned by the application's GPU0 queue
   }
-  for (int g = 0; g < dev_->n(); ++g) dev_->d(g)->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&progress[g]));
-  dev_->d(0)->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&present_progress));
-  // Frame timers (one per GPU, direct queues only).
-  if (desc_.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
+  if (config().mode == Mode::AFR && config().afr_auto) {
     bool ok = true;
     for (int g = 0; g < dev_->n() && ok; ++g) {
       FrameTimer& t = timer[g];
@@ -237,35 +233,47 @@ void VQueue::enable_presentation() {
       rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
       ok = ok && SUCCEEDED(d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST,
                                                       nullptr, IID_PPV_ARGS(&t.rb)));
-      ok = ok && SUCCEEDED(t.rb->Map(0, nullptr, reinterpret_cast<void**>(&t.rbp)));
+      ok = ok && SUCCEEDED(t.rb->Map(0, nullptr, reinterpret_cast<void**>(&t.rbp))) && t.rbp;
       for (int i = 0; ok && i < kTimerRing * 2; ++i) {
         ok = SUCCEEDED(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&t.alloc[i]))) &&
              SUCCEEDED(d->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, t.alloc[i].Get(), nullptr,
                                             IID_PPV_ARGS(&t.list[i])));
-        if (ok) t.list[i]->Close();
+        if (ok) ok = SUCCEEDED(t.list[i]->Close());
       }
       ok = ok && SUCCEEDED(d->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&t.fence)));
       UINT64 f = 0;
-      ok = ok && SUCCEEDED(q[g]->GetTimestampFrequency(&f));
+      ok = ok && SUCCEEDED(q[g]->GetTimestampFrequency(&f)) && f != 0;
       t.freq = double(f);
     }
     timers_ready = ok;
-    if (!ok) VLOG("frame timers unavailable: adaptive AFR falls back to the fixed pattern");
+    if (!ok) VLOG("frame timers unavailable: adaptive AFR will have no timing samples from this queue");
   }
-  VLOG("presentation enabled: dedicated GPU0 present queue created (parallel AFR)");
+  VLOG("presentation enabled: %s GPU0 queue", separate ? "dedicated" : "application");
+  return S_OK;
+}
+
+HRESULT VQueue::order_present() {
+  if (!separate_present) return S_OK;
+  HRESULT hr = q[0]->Signal(progress.Get(), ++progress_v);
+  if (FAILED(hr)) return hr;
+  return present_q->Wait(progress.Get(), progress_v);
 }
 
 void VQueue::timer_begin(int g) {
   if (!timers_ready || !dev_->presented_once() || !config().afr_auto || !dev_->timing_wanted()) return;
-  std::lock_guard<std::mutex> lk(timer_mu);
   FrameTimer& t = timer[g];
   if (t.open_slot >= 0) return;  // frame already stamped on this GPU
   int s = int(t.next % kTimerRing);
   if (t.slot_pending[s]) return;  // ring full: skip timing this frame rather than block
-  t.alloc[2 * s]->Reset();
-  t.list[2 * s]->Reset(t.alloc[2 * s].Get(), nullptr);
+  if (FAILED(t.alloc[2 * s]->Reset()) || FAILED(t.list[2 * s]->Reset(t.alloc[2 * s].Get(), nullptr))) {
+    timers_ready = false;
+    return;
+  }
   t.list[2 * s]->EndQuery(t.heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * s);
-  t.list[2 * s]->Close();
+  if (FAILED(t.list[2 * s]->Close())) {
+    timers_ready = false;
+    return;
+  }
   ID3D12CommandList* l[] = {t.list[2 * s].Get()};
   q[g]->ExecuteCommandLists(1, l);
   t.open_slot = s;
@@ -274,19 +282,26 @@ void VQueue::timer_begin(int g) {
 
 void VQueue::timer_end(int g) {
   if (!timers_ready) return;
-  std::lock_guard<std::mutex> lk(timer_mu);
   FrameTimer& t = timer[g];
   int s = t.open_slot;
   if (s < 0) return;
   ID3D12GraphicsCommandList* l = t.list[2 * s + 1].Get();
-  t.alloc[2 * s + 1]->Reset();
-  l->Reset(t.alloc[2 * s + 1].Get(), nullptr);
+  if (FAILED(t.alloc[2 * s + 1]->Reset()) || FAILED(l->Reset(t.alloc[2 * s + 1].Get(), nullptr))) {
+    timers_ready = false;
+    return;
+  }
   l->EndQuery(t.heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * s + 1);
   l->ResolveQueryData(t.heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * s, 2, t.rb.Get(), 2 * s * sizeof(UINT64));
-  l->Close();
+  if (FAILED(l->Close())) {
+    timers_ready = false;
+    return;
+  }
   ID3D12CommandList* ls[] = {l};
   q[g]->ExecuteCommandLists(1, ls);
-  q[g]->Signal(t.fence.Get(), ++t.fence_v);
+  if (FAILED(q[g]->Signal(t.fence.Get(), ++t.fence_v))) {
+    timers_ready = false;
+    return;
+  }
   t.slot_fence[s] = t.fence_v;
   t.slot_pending[s] = true;
   t.open_slot = -1;
@@ -294,10 +309,13 @@ void VQueue::timer_end(int g) {
 
 void VQueue::timer_poll() {
   if (!timers_ready) return;
-  std::lock_guard<std::mutex> lk(timer_mu);
   for (int g = 0; g < dev_->n(); ++g) {
     FrameTimer& t = timer[g];
     UINT64 done = t.fence->GetCompletedValue();
+    if (done == UINT64_MAX) {
+      timers_ready = false;
+      return;
+    }
     for (int s = 0; s < kTimerRing; ++s) {
       if (!t.slot_pending[s] || t.slot_fence[s] > done) continue;
       UINT64 a = t.rbp[2 * s], b = t.rbp[2 * s + 1];
@@ -308,79 +326,126 @@ void VQueue::timer_poll() {
 }
 
 void VQueue::ExecuteCommandLists(UINT n, ID3D12CommandList* const* lists) {
-  dev_->sync_uploads();
+  // A concurrent Signal or Wait must not split a single logical submission
+  // between the executing GPU and the replay on another device.
+  std::lock_guard lk(mu);
+  if (FAILED(submission_error) || !n) return;
+  ID3D12CommandList* inline_lists[64];
+  std::unique_ptr<ID3D12CommandList*[]> large;
+  if (n > std::size(inline_lists)) {
+    // Preserve the application's batch boundary. Splitting it into multiple
+    // calls would change resource decay and execution ordering.
+    large.reset(new (std::nothrow) ID3D12CommandList*[n]);
+    if (!large) {
+      submission_error = E_OUTOFMEMORY;
+      VLOG("could not translate a batch of %u command lists", n);
+      return;
+    }
+  }
+  ID3D12CommandList** physical = large ? large.get() : inline_lists;
+  submission_error = dev_->sync_uploads();
+  if (FAILED(submission_error)) {
+    VLOG("upload synchronization failed: 0x%08lx", (unsigned long)submission_error);
+    return;
+  }
   uint32_t mask = dev_->targets();
-  bool data_only = n > 0;
-  for (UINT i = 0; i < n; ++i) data_only = data_only && !static_cast<VList*>(lists[i])->gpu_work_;
-  if (data_only && mask != dev_->all_gpus()) {
+  const int writer = std::countr_zero(mask);
+  bool data_only = true, copies = false;
+  for (UINT i = 0; i < n; ++i) {
+    auto* list = static_cast<VList*>(lists[i]);
+    data_only &= !list->gpu_work_;
+    copies |= list->has_copy_;
+  }
+  // An isolated readback in AFR still belongs to the GPU that rendered
+  // this frame, even when the copy commands themselves run on every GPU.
+  const bool afr = config().mode == Mode::AFR;
+  if (afr && data_only && mask != dev_->all_gpus()) {
     mask = dev_->all_gpus();
     stats().broadcast_data_lists += n;
   }
-  ID3D12CommandList* pl[64];
-  int writer = -1;
   for (int g = 0; g < dev_->n(); ++g) {
     if (!(mask & (1u << g))) continue;
-    if (writer < 0) writer = g;
-    if (present_q) timer_begin(g);
-    for (UINT i = 0; i < n && i < 64; ++i) pl[i] = static_cast<VList*>(lists[i])->l[g].Get();
-    q[g]->ExecuteCommandLists(std::min<UINT>(n, 64), pl);
+    if (afr && present_q && g == writer) timer_begin(g);
+    for (UINT i = 0; i < n; ++i) physical[i] = static_cast<VList*>(lists[i])->l[g].Get();
+    q[g]->ExecuteCommandLists(n, physical);
     stats().lists_on[g] += n;
   }
   for (UINT i = 0; i < n; ++i)
     for (VResource* r : static_cast<VList*>(lists[i])->readback_writes) r->last_writer_ = writer;
-  if (mask != dev_->all_gpus()) {
-    bool copies = false;
-    for (UINT i = 0; i < n; ++i) copies = copies || static_cast<VList*>(lists[i])->has_copy_;
-    if (copies)
-      for (int g = 0; g < dev_->n(); ++g)
-        if (!(mask & (1u << g))) replay_data(g, n, lists);
+  if (afr && copies && mask != dev_->all_gpus()) {
+    for (int g = 0; g < dev_->n(); ++g) {
+      if (mask & (1u << g)) continue;
+      submission_error = replay_data(g, n, lists);
+      if (FAILED(submission_error)) {
+        VLOG("AFR replay failed on GPU%d: 0x%08lx", g, (unsigned long)submission_error);
+        return;
+      }
+    }
   }
 }
 
-// Runs the copies and barriers of a submission on GPU g, which did not
-// execute it. Ordered on the same physical queue, before any later Signal,
-// so the application's fences also cover this work.
-void VQueue::replay_data(int g, UINT n, ID3D12CommandList* const* lists) {
+// Runs under mu on each GPU that did not execute the original submission.
+// Recycle a slot only after its physical queue has finished consuming it.
+HRESULT VQueue::replay_data(int g, UINT n, ID3D12CommandList* const* lists) {
   size_t ops = 0;
   for (UINT i = 0; i < n; ++i) ops += static_cast<VList*>(lists[i])->replay_[g].size();
-  if (!ops) return;
-  std::lock_guard lk(replay_mu);
+  if (!ops) return S_OK;
   ID3D12Device* d = dev_->d(g);
-  if (!replay_fence[g] && FAILED(d->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&replay_fence[g])))) return;
+  HRESULT hr;
+  if (!replay_fence[g]) {
+    hr = d->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&replay_fence[g]));
+    if (FAILED(hr)) return hr;
+  }
   auto& pool = replay_pool[g];
   const UINT64 done = replay_fence[g]->GetCompletedValue();
+  if (done == UINT64_MAX) return DXGI_ERROR_DEVICE_REMOVED;
   size_t slot = pool.size();
   for (size_t i = 0; i < pool.size(); ++i)
     if (pool[i].done_at <= done) {
       slot = i;
       break;
     }
+  if (slot == pool.size() && pool.size() >= 64) {
+    slot = 0;
+    for (size_t i = 1; i < pool.size(); ++i)
+      if (pool[i].done_at < pool[slot].done_at) slot = i;
+    hr = replay_fence[g]->SetEventOnCompletion(pool[slot].done_at, nullptr);
+    if (FAILED(hr)) return hr;
+  }
   if (slot == pool.size()) {
-    if (pool.size() >= 64) {
-      slot = 0;
-      for (size_t i = 1; i < pool.size(); ++i)
-        if (pool[i].done_at < pool[slot].done_at) slot = i;
-      replay_fence[g]->SetEventOnCompletion(pool[slot].done_at, nullptr);  // blocks until that list is done
-    } else {
-      ReplaySlot s;
-      if (FAILED(d->CreateCommandAllocator(desc_.Type, IID_PPV_ARGS(&s.alloc))) ||
-          FAILED(d->CreateCommandList(0, desc_.Type, s.alloc.Get(), nullptr, IID_PPV_ARGS(&s.list))))
-        return;
-      s.list->Close();
-      pool.push_back(s);
+    ReplaySlot s;
+    hr = d->CreateCommandAllocator(desc_.Type, IID_PPV_ARGS(&s.alloc));
+    if (FAILED(hr)) return hr;
+    hr = d->CreateCommandList(0, desc_.Type, s.alloc.Get(), nullptr, IID_PPV_ARGS(&s.list));
+    if (FAILED(hr)) return hr;
+    try {
+      pool.push_back(std::move(s));
+    } catch (const std::bad_alloc&) {
+      return E_OUTOFMEMORY;
     }
+  } else {
+    hr = pool[slot].alloc->Reset();
+    if (FAILED(hr)) return hr;
+    hr = pool[slot].list->Reset(pool[slot].alloc.Get(), nullptr);
+    if (FAILED(hr)) return hr;
   }
   ReplaySlot& s = pool[slot];
-  if (FAILED(s.alloc->Reset()) || FAILED(s.list->Reset(s.alloc.Get(), nullptr))) return;
-  for (UINT i = 0; i < n; ++i)
-    for (auto& op : static_cast<VList*>(lists[i])->replay_[g]) op(s.list.Get());
-  if (FAILED(s.list->Close())) return;
+  for (UINT i = 0; i < n; ++i) {
+    for (auto& op : static_cast<VList*>(lists[i])->replay_[g]) {
+      hr = op(s.list.Get());
+      if (FAILED(hr)) return hr;
+    }
+  }
+  hr = s.list->Close();
+  if (FAILED(hr)) return hr;
   ID3D12CommandList* cl = s.list.Get();
   q[g]->ExecuteCommandLists(1, &cl);
-  q[g]->Signal(replay_fence[g].Get(), ++replay_v[g]);
+  hr = q[g]->Signal(replay_fence[g].Get(), ++replay_v[g]);
+  if (FAILED(hr)) return hr;
   s.done_at = replay_v[g];
   stats().replay_lists++;
   stats().replay_ops += ops;
+  return S_OK;
 }
 
 void VQueue::SetMarker(UINT m, const void* d, UINT s) {
@@ -396,31 +461,34 @@ void VQueue::EndEvent() {
 HRESULT VQueue::Signal(ID3D12Fence* f, UINT64 v) {
   VFence* vf = V_<VFence>(f);
   std::lock_guard<std::mutex> lk(mu);
+  if (FAILED(submission_error)) return submission_error;
   HRESULT hr = S_OK;
   for (int g = 0; g < dev_->n(); ++g) {
     HRESULT h;
     if (g == 0 && present_q) {
       // The GPU0 copy of the fence is advanced by the present queue so that a
       // completed value also implies every earlier Present was processed.
-      q[0]->Signal(progress[0].Get(), ++progress_v[0]);
-      present_q->Wait(progress[0].Get(), progress_v[0]);
+      h = order_present();
+      if (FAILED(h)) return submission_error = h;
       h = present_q->Signal(vf->f[0].Get(), v);
     } else {
       h = q[g]->Signal(vf->f[g].Get(), v);
     }
     if (FAILED(h)) hr = h;
   }
-  return hr;
+  return submission_error = hr;
 }
 
 HRESULT VQueue::Wait(ID3D12Fence* f, UINT64 v) {
   VFence* vf = V_<VFence>(f);
+  std::lock_guard lk(mu);
+  if (FAILED(submission_error)) return submission_error;
   HRESULT hr = S_OK;
   for (int g = 0; g < dev_->n(); ++g) {
     HRESULT h = q[g]->Wait(vf->f[g].Get(), v);
     if (FAILED(h)) hr = h;
   }
-  return hr;
+  return submission_error = hr;
 }
 
 void VQueue::UpdateTileMappings(ID3D12Resource*, UINT, const D3D12_TILED_RESOURCE_COORDINATE*, const D3D12_TILE_REGION_SIZE*,
@@ -457,6 +525,13 @@ void VDevice::unregister_va(VResource* r) {
   std::unique_lock lk(va_mu_);
   auto it = va_map_.find(r->va_[0]);
   if (it != va_map_.end() && it->second == r) va_map_.erase(it);
+}
+VResource* VDevice::resource_at(D3D12_GPU_VIRTUAL_ADDRESS va0) {
+  std::shared_lock lk(va_mu_);
+  auto it = va_map_.upper_bound(va0);
+  if (it == va_map_.begin()) return nullptr;
+  VResource* r = std::prev(it)->second;
+  return va0 - r->va_[0] < r->desc_.Width ? r : nullptr;
 }
 D3D12_GPU_VIRTUAL_ADDRESS VDevice::xlate_va(D3D12_GPU_VIRTUAL_ADDRESS va0, int g) {
   if (g == 0 || va0 == 0) return va0;
@@ -521,20 +596,26 @@ void VDevice::unregister_upload(VResource* r) {
   std::lock_guard lk(upload_mu_);
   uploads_.erase(r);
 }
-void VDevice::sync_uploads() {
+HRESULT VDevice::sync_uploads() {
   std::lock_guard lk(upload_mu_);
   uint64_t b = 0;
-  for (VResource* r : uploads_) b += r->sync_upload();
+  for (VResource* r : uploads_) {
+    HRESULT hr = r->sync_upload(b);
+    if (FAILED(hr)) return hr;
+  }
   stats().upload_sync_bytes += b;
+  return S_OK;
 }
 
 void VDevice::report_frame_cost(int g, double s) {
+  std::lock_guard lk(afr_mu_);
   // Exponential moving average; the first samples initialise directly.
   cost_[g] = samples_[g] == 0 ? s : 0.8 * cost_[g] + 0.2 * s;
   ++samples_[g];
 }
 
 int VDevice::frame_gpu() {
+  std::lock_guard lk(afr_mu_);
   if (config().afr_auto) return std::clamp(cur_gpu_, 0, n_ - 1);
   const auto& p = config().afr_pattern;
   int g = p.empty() ? 0 : p[frame_ % p.size()];
@@ -553,11 +634,11 @@ uint32_t VDevice::targets() {
 }
 
 void VDevice::advance_frame(int g) {
+  std::lock_guard lk(afr_mu_);
   stats().frames++;
   stats().frames_on[g]++;
-  presented_once_ = true;
   uint64_t f = ++frame_;
-  if (config().afr_auto) {
+  if (config().mode == Mode::AFR && config().afr_auto) {
     // Each GPU gets frames in proportion to its measured frame throughput
     // (1 / GPU time per frame, cross-adapter copy included), spread with
     // error diffusion. GPUs below 4% share are left out but re-probed
@@ -616,14 +697,16 @@ void VDevice::advance_frame(int g) {
       if (f % 240 == 1) {
         char buf[256];
         int o = snprintf(buf, sizeof(buf), "adaptive AFR:");
-        for (int i = 0; i < n_ && o < int(sizeof(buf)); ++i)
+        for (int i = 0; i < n_ && o >= 0 && o < int(sizeof(buf)); ++i)
           o += snprintf(buf + o, sizeof(buf) - o, " gpu%d %.2f ms/frame share %.0f%%", i, cost_[i] * 1e3,
                         100.0 * wv[i]);
-        o += snprintf(buf + o, sizeof(buf) - o, " (alpha %.2f, best %.1f fps)", alpha_, best_fps_);
+        if (o >= 0 && o < int(sizeof(buf)))
+          snprintf(buf + o, sizeof(buf) - o, " (alpha %.2f, best %.1f fps)", alpha_, best_fps_);
         VLOG("%s", buf);
       }
     }
   }
+  presented_once_ = true;
   if (f % 240 == 0) write_stats_file();
 }
 
@@ -833,8 +916,7 @@ HRESULT VDevice::CreateCommittedResource(const D3D12_HEAP_PROPERTIES* hp, D3D12_
   auto* o = new VResource(this, *desc, *hp, hf);
   HRESULT hr = S_OK;
   FOR_G if (SUCCEEDED(hr)) hr = dev_[g]->CreateCommittedResource(hp, hf, desc, st, cv, IID_PPV_ARGS(&o->r[g]));
-  if (SUCCEEDED(hr)) o->desc_ = o->r[0]->GetDesc(), o->finish_init();
-  return finish(o, hr, riid, ppv);
+  return finish_resource(o, hr, riid, ppv);
 }
 
 HRESULT VDevice::CreateHeap(const D3D12_HEAP_DESC* desc, REFIID riid, void** ppv) {
@@ -851,8 +933,7 @@ HRESULT VDevice::CreatePlacedResource(ID3D12Heap* heap, UINT64 off, const D3D12_
   auto* o = new VResource(this, *desc, vh->desc_.Properties, vh->desc_.Flags);
   HRESULT hr = S_OK;
   FOR_G if (SUCCEEDED(hr)) hr = dev_[g]->CreatePlacedResource(vh->h[g].Get(), off, desc, st, cv, IID_PPV_ARGS(&o->r[g]));
-  if (SUCCEEDED(hr)) o->desc_ = o->r[0]->GetDesc(), o->finish_init();
-  return finish(o, hr, riid, ppv);
+  return finish_resource(o, hr, riid, ppv);
 }
 
 HRESULT VDevice::CreateReservedResource(const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES, const D3D12_CLEAR_VALUE*, REFIID,
@@ -952,28 +1033,29 @@ void VDevice::GetResourceTiling(ID3D12Resource* r, UINT* a, D3D12_PACKED_MIP_INF
 
 LUID VDevice::GetAdapterLuid() { return physical().virtual_luid; }
 
-VResource* VDevice::wrap_backbuffer(ComPtr<ID3D12Resource> real, bool offscreen_gpu0) {
+HRESULT VDevice::wrap_backbuffer(ComPtr<ID3D12Resource> real, bool offscreen_gpu0, VResource** out) {
+  *out = nullptr;
   D3D12_HEAP_PROPERTIES hp{};
   hp.Type = D3D12_HEAP_TYPE_DEFAULT;
-  auto* o = new VResource(this, real->GetDesc(), hp, D3D12_HEAP_FLAG_NONE);
+  ComPtr<VResource> o;
+  o.Attach(new VResource(this, real->GetDesc(), hp, D3D12_HEAP_FLAG_NONE));
   o->swapchain_buffer_ = true;
-  o->r[0] = real;
+  if (offscreen_gpu0) o->real_bb_ = real;
+  else o->r[0] = real;
   D3D12_RESOURCE_DESC d = o->desc_;
   d.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-  if (offscreen_gpu0) {
-    o->real_bb_ = real;
-    o->r[0].Reset();
-    dev_[0]->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_PRESENT, nullptr,
-                                     IID_PPV_ARGS(&o->r[0]));
-    o->r[0]->SetName(L"VyrGPU back buffer offscreen [gpu0]");
-  }
-  for (int g = 1; g < n_; ++g) {
+  for (int g = offscreen_gpu0 ? 0 : 1; g < n_; ++g) {
     HRESULT hr = dev_[g]->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_PRESENT, nullptr,
                                                   IID_PPV_ARGS(&o->r[g]));
-    if (FAILED(hr)) VLOG("failed to create GPU%d back buffer copy: 0x%08lx", g, (unsigned long)hr);
-    o->r[g]->SetName((L"VyrGPU back buffer copy [gpu" + std::to_wstring(g) + L"]").c_str());
+    if (FAILED(hr)) {
+      VLOG("failed to create GPU%d back buffer copy: 0x%08lx", g, (unsigned long)hr);
+      return hr;
+    }
+    if (FAILED(o->r[g]->SetName((L"VyrGPU back buffer copy [gpu" + std::to_wstring(g) + L"]").c_str())))
+      VLOG("could not name GPU%d back buffer", g);
   }
-  return o;
+  *out = o.Detach();
+  return S_OK;
 }
 
 void VDevice::report_removal(const char* where) {

@@ -54,7 +54,10 @@ void VList::CopyBufferRegion(ID3D12Resource* dst, UINT64 doff, ID3D12Resource* s
   FOR_G {
     ID3D12Resource *d = R(dst, g), *s = R(src, g);
     l[g]->CopyBufferRegion(d, doff, s, soff, n);
-    if (rec) replay_[g].push_back([=](ID3D12GraphicsCommandList* c) { c->CopyBufferRegion(d, doff, s, soff, n); });
+    if (rec) replay_[g].push_back([=](ID3D12GraphicsCommandList* c) {
+      c->CopyBufferRegion(d, doff, s, soff, n);
+      return S_OK;
+    });
   }
 }
 
@@ -70,9 +73,10 @@ void VList::CopyTextureRegion(const D3D12_TEXTURE_COPY_LOCATION* dst, UINT x, UI
     d.pResource = R(dst->pResource, g);
     s.pResource = R(src->pResource, g);
     l[g]->CopyTextureRegion(&d, x, y, z, &s, box);
-    if (rec)
-      replay_[g].push_back(
-          [=](ID3D12GraphicsCommandList* c) { c->CopyTextureRegion(&d, x, y, z, &s, has_box ? &bx : nullptr); });
+    if (rec) replay_[g].push_back([=](ID3D12GraphicsCommandList* c) {
+      c->CopyTextureRegion(&d, x, y, z, &s, has_box ? &bx : nullptr);
+      return S_OK;
+    });
   }
 }
 
@@ -83,7 +87,10 @@ void VList::CopyResource(ID3D12Resource* dst, ID3D12Resource* src) {
   FOR_G {
     ID3D12Resource *d = R(dst, g), *s = R(src, g);
     l[g]->CopyResource(d, s);
-    if (rec) replay_[g].push_back([=](ID3D12GraphicsCommandList* c) { c->CopyResource(d, s); });
+    if (rec) replay_[g].push_back([=](ID3D12GraphicsCommandList* c) {
+      c->CopyResource(d, s);
+      return S_OK;
+    });
   }
 }
 
@@ -118,8 +125,10 @@ void VList::ResourceBarrier(UINT n, const D3D12_RESOURCE_BARRIER* b) {
       }
     }
     l[g]->ResourceBarrier(n, t.data());
-    if (replay_wanted())
-      replay_[g].push_back([v = t](ID3D12GraphicsCommandList* c) { c->ResourceBarrier(UINT(v.size()), v.data()); });
+    if (replay_wanted()) replay_[g].push_back([v = t](ID3D12GraphicsCommandList* c) {
+      c->ResourceBarrier(UINT(v.size()), v.data());
+      return S_OK;
+    });
   }
 }
 
