@@ -349,23 +349,34 @@ void VQueue::ExecuteCommandLists(UINT n, ID3D12CommandList* const* lists) {
     return;
   }
   uint32_t mask = dev_->targets();
-  const int writer = std::countr_zero(mask);
-  bool data_only = true, copies = false;
+  const int frame_gpu = std::countr_zero(mask);
+  int writer = frame_gpu;
+  bool data_only = true, copies = false, queries = false, replay = false;
   for (UINT i = 0; i < n; ++i) {
     auto* list = static_cast<VList*>(lists[i]);
     data_only &= !list->gpu_work_;
     copies |= list->has_copy_;
+    queries |= !list->queries_.empty();
+    replay |= !list->replay_[0].empty();
   }
   // An isolated readback in AFR still belongs to the GPU that rendered
   // this frame, even when the copy commands themselves run on every GPU.
   const bool afr = config().mode == Mode::AFR;
-  if (afr && data_only && mask != dev_->all_gpus()) {
+  if (queries) {
+    // Never broadcast a resolve to heaps where the query was not issued.
+    submission_error = dev_->route_queries(n, lists, data_only && !copies && !replay, mask);
+    if (FAILED(submission_error)) {
+      VLOG("cannot resolve this query batch on a common GPU: 0x%08lx", (unsigned long)submission_error);
+      return;
+    }
+    writer = std::countr_zero(mask);
+  } else if (afr && data_only && mask != dev_->all_gpus()) {
     mask = dev_->all_gpus();
     stats().broadcast_data_lists += n;
   }
   for (int g = 0; g < dev_->n(); ++g) {
     if (!(mask & (1u << g))) continue;
-    if (afr && present_q && g == writer) timer_begin(g);
+    if (afr && present_q && g == frame_gpu) timer_begin(g);
     for (UINT i = 0; i < n; ++i) physical[i] = static_cast<VList*>(lists[i])->l[g].Get();
     q[g]->ExecuteCommandLists(n, physical);
     stats().lists_on[g] += n;
@@ -631,6 +642,40 @@ uint32_t VDevice::targets() {
       if (!presented_once_) return (1u << n_) - 1;  // initialisation: keep every copy in sync
       return 1u << frame_gpu();
   }
+}
+
+// Query heaps hold GPU-specific data. Track submission order, not recording
+// order, since lists can be reused or recorded concurrently for later frames.
+HRESULT VDevice::route_queries(UINT count, ID3D12CommandList* const* lists, bool readback_only, uint32_t& mask) try {
+  std::lock_guard lk(query_mu_);
+  uint32_t available = all_gpus();
+  std::unordered_set<uint32_t*> ended;
+  for (UINT i = 0; i < count; ++i) {
+    for (const auto& op : static_cast<VList*>(lists[i])->queries_) {
+      auto& slots = op.heap->submitted_on;
+      if (op.first > slots.size() || op.count > slots.size() - op.first) return E_INVALIDARG;
+      if (!op.resolve) {
+        ended.insert(&slots[op.first]);
+        continue;
+      }
+      for (UINT j = 0; j < op.count; ++j) {
+        auto* slot = &slots[op.first + j];
+        if (!ended.contains(slot)) available &= *slot;
+      }
+    }
+  }
+  if ((available & mask) != mask) {
+    // A standalone CPU readback can follow its producer across Present.
+    // Moving a draw or a resource transition would change its semantics.
+    if (!available || !readback_only) return DXGI_ERROR_UNSUPPORTED;
+    mask = 1u << std::countr_zero(available);
+  }
+  // Publish only after validating the complete batch, including any
+  // resolves of queries ended by an earlier list in this same submission.
+  for (auto* slot : ended) *slot = mask;
+  return S_OK;
+} catch (const std::bad_alloc&) {
+  return E_OUTOFMEMORY;
 }
 
 void VDevice::advance_frame(int g) {
@@ -1005,9 +1050,19 @@ void VDevice::GetCopyableFootprints(const D3D12_RESOURCE_DESC* d, UINT first, UI
 }
 
 HRESULT VDevice::CreateQueryHeap(const D3D12_QUERY_HEAP_DESC* desc, REFIID riid, void** ppv) {
-  auto* o = new VQueryHeap(this);
+  if (ppv) *ppv = nullptr;
+  if (!desc) return E_INVALIDARG;
+  auto* o = new (std::nothrow) VQueryHeap(this);
+  if (!o) return E_OUTOFMEMORY;
   HRESULT hr = S_OK;
   FOR_G if (SUCCEEDED(hr)) hr = dev_[g]->CreateQueryHeap(desc, IID_PPV_ARGS(&o->q[g]));
+  if (SUCCEEDED(hr) && config().mode == Mode::AFR && n_ > 1) {
+    try {
+      o->submitted_on.resize(desc->Count);
+    } catch (const std::bad_alloc&) {
+      hr = E_OUTOFMEMORY;
+    }
+  }
   return finish(o, hr, riid, ppv);
 }
 

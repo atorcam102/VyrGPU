@@ -127,8 +127,9 @@ Conclusions from v2:
 
 **Pending hardware verification.** The measurements below predate the D3D12
 queue and readback changes. The optional queue checks submit 65 command
-lists together, wait for any and all fences, and capture a separate
-readback. The runner compares that image with the actual swap-chain
+lists together, wait for any and all fences, capture a separate readback
+and resolve the draw's input assembly statistics after presentation.
+The runner compares that image with the actual swap-chain
 buffer and the native image. This mode adds synchronous captures and is
 for correctness only. The layer can save 8-bit RGBA, BGRA and BGRX images.
 Other formats are reported as unsupported for capture.

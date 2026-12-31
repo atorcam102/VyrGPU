@@ -13,7 +13,7 @@
 //                  [--latency L] [--out file.bmp] [--hidden] [--modern] [--queue-checks]
 //
 // --queue-checks verifies a batch larger than 64 command lists, multiple
-// fence waits and an isolated copy submission for frame capture.
+// fence waits, an isolated copy submission and a query resolved after Present.
 //
 // --modern uses the newer API surface instead of the D3D12 1.0 calls:
 // ID3D12Device2::CreatePipelineState (pipeline state stream),
@@ -459,6 +459,15 @@ int main(int argc, char** argv) {
   ComPtr<ID3D12Resource> readback;
   CHECK(device->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &rbd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                         IID_PPV_ARGS(&readback)));
+  ComPtr<ID3D12QueryHeap> queries;
+  ComPtr<ID3D12Resource> query_result;
+  if (queue_checks) {
+    D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS, 1, 0};
+    CHECK(device->CreateQueryHeap(&desc, IID_PPV_ARGS(&queries)));
+    auto query_desc = bufdesc(sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS));
+    CHECK(device->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &query_desc, D3D12_RESOURCE_STATE_COPY_DEST,
+                                          nullptr, IID_PPV_ARGS(&query_result)));
+  }
 
   // ---- sync ----
   ComPtr<ID3D12Fence> fence;
@@ -510,6 +519,8 @@ int main(int argc, char** argv) {
     c.load = load;
     CHECK(allocs[bi]->Reset());
     CHECK(list->Reset(allocs[bi].Get(), pso.Get()));
+    const bool cap = f == capture;
+    if (cap && queue_checks) list->BeginQuery(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, 0);
     list->SetGraphicsRootSignature(root.Get());
     ID3D12DescriptorHeap* heaps[] = {srv_heap.Get()};
     list->SetDescriptorHeaps(1, heaps);
@@ -537,7 +548,7 @@ int main(int argc, char** argv) {
     list->IASetVertexBuffers(0, 1, &vbv);
     list->DrawInstanced(6, instances, 0, 0);
     if (modern) list4->EndRenderPass();
-    bool cap = f == capture;
+    if (cap && queue_checks) list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, 0);
     if (cap) {
       if (queue_checks) {
         // A separate data-only submission has to read from the same GPU
@@ -562,10 +573,30 @@ int main(int argc, char** argv) {
     CHECK(list->Close());
     queue->ExecuteCommandLists(1, lists);
     CHECK(swap->Present(0, 0));
+    if (cap && queue_checks) {
+      // With the 0,1 pattern the next frame is assigned to another GPU.
+      // Only the GPU that executed the draw has a valid query in slot 0.
+      CHECK(list->Reset(allocs[bi].Get(), nullptr));
+      list->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, 0, 1, query_result.Get(), 0);
+      CHECK(list->Close());
+      queue->ExecuteCommandLists(1, lists);
+    }
     fv[bi] = next;
     CHECK(queue->Signal(fence.Get(), next++));
     if (cap) {
       wait_frame(fv[bi]);
+      if (queue_checks) {
+        D3D12_RANGE qr{0, sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS)};
+        void* mapped = nullptr;
+        CHECK(query_result->Map(0, &qr, &mapped));
+        auto stats = *static_cast<const D3D12_QUERY_DATA_PIPELINE_STATISTICS*>(mapped);
+        query_result->Unmap(0, &none);
+        if (stats.IAVertices != UINT64(instances) * 6 || stats.IAPrimitives != UINT64(instances) * 2) {
+          std::fprintf(stderr, "Unexpected input assembly statistics after Present\n");
+          return 1;
+        }
+        std::printf("Post-present query readback passed\n");
+      }
       BYTE* m = nullptr;
       D3D12_RANGE r{0, SIZE_T(ctotal)};
       CHECK(readback->Map(0, &r, reinterpret_cast<void**>(&m)));

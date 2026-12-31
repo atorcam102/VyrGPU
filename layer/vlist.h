@@ -21,6 +21,14 @@ class VList : public VChild<ID3D12GraphicsCommandList10> {
   T* lv(int v, int g) const { return static_cast<T*>(lv_[v][g].Get()); }
   D3D12_COMMAND_LIST_TYPE type_;
   std::vector<VResource*> readback_writes;  // resources whose CPU copy depends on the executing GPU
+  struct QueryUse {
+    VQueryHeap* heap;
+    UINT first, count;
+    bool resolve;
+  };
+  std::vector<QueryUse> queries_;
+  bool query_recording_failed_ = false;
+  void track_query(VQueryHeap* heap, UINT first, UINT count, bool resolve);
   // Set by any command that renders, computes, clears or resolves. A list
   // without such work only moves data (texture/buffer uploads, copies,
   // barriers) and is executed on every GPU in AFR: the data it writes is

@@ -209,6 +209,8 @@ class VQueryHeap : public VChild<ID3D12QueryHeap> {
  public:
   using VChild::VChild;
   ComPtr<ID3D12QueryHeap> q[kMaxGpus];
+  // GPUs that received the latest submitted EndQuery for each index.
+  std::vector<uint32_t> submitted_on;
 
  protected:
   IUnknown* runtime_delegate() override { return q[0].Get(); }
@@ -365,6 +367,7 @@ class VDevice : public VBase<ID3D12Device14> {
   // ---- frame scheduling ---------------------------------------------------
   // Bitmask of physical GPUs that execute the next submission.
   uint32_t targets();
+  HRESULT route_queries(UINT count, ID3D12CommandList* const* lists, bool readback_only, uint32_t& mask);
   uint32_t all_gpus() const { return (1u << n_) - 1; }
   int frame_gpu();
   void advance_frame(int gpu_used);
@@ -528,6 +531,7 @@ class VDevice : public VBase<ID3D12Device14> {
   std::map<SIZE_T, VDescHeap*> cpu_map_;
   std::map<UINT64, VDescHeap*> gpu_map_;
   std::mutex upload_mu_;
+  std::mutex query_mu_;
   std::unordered_set<VResource*> uploads_;
   std::atomic<uint64_t> frame_{0};
   std::atomic<bool> presented_once_{false};

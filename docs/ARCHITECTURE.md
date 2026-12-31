@@ -105,6 +105,14 @@ rendering GPU's bytes even when every GPU ran the copy. Upload buffers
 require successful mappings on all members. Dirty-page collection and
 replication are serialized between unmap and submission.
 
+Query data is local to the GPU that executed the query. In AFR the layer
+tracks the members that received each `EndQuery` at submission time.
+A standalone query resolve to a readback buffer can follow its producer
+across a present. A batch that would resolve an uninitialized slot, mix
+incompatible producers or move unrelated rendering to another GPU stops
+the queue. This requires submitting the producer before the resolve, even
+when the application uses separate queues.
+
 Data that one GPU *renders* and a later frame reads (temporal history) is not
 transferred yet.
 

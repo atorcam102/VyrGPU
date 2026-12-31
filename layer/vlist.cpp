@@ -21,7 +21,7 @@ void VList::note_readback(ID3D12Resource* r) {
 }
 
 HRESULT VList::Close() {
-  HRESULT hr = S_OK;
+  HRESULT hr = query_recording_failed_ ? E_OUTOFMEMORY : S_OK;
   FOR_G {
     HRESULT h = l[g]->Close();
     if (FAILED(h)) hr = h;
@@ -31,6 +31,8 @@ HRESULT VList::Close() {
 
 HRESULT VList::Reset(ID3D12CommandAllocator* a, ID3D12PipelineState* p) {
   readback_writes.clear();
+  queries_.clear();
+  query_recording_failed_ = false;
   gpu_work_ = false;
   has_copy_ = false;
   for (auto& r : replay_) r.clear();
@@ -240,13 +242,26 @@ void VList::ClearUnorderedAccessViewFloat(D3D12_GPU_DESCRIPTOR_HANDLE gh, D3D12_
 }
 void VList::DiscardResource(ID3D12Resource* r, const D3D12_DISCARD_REGION* d) { FOR_G l[g]->DiscardResource(R(r, g), d); }
 
+void VList::track_query(VQueryHeap* heap, UINT first, UINT count, bool resolve) {
+  if (!replay_wanted()) return;
+  try {
+    queries_.push_back({heap, first, count, resolve});
+  } catch (const std::bad_alloc&) {
+    query_recording_failed_ = true;
+  }
+}
 void VList::BeginQuery(ID3D12QueryHeap* q, D3D12_QUERY_TYPE t, UINT i) {
+  gpu_work_ = true;
   FOR_G l[g]->BeginQuery(V_<VQueryHeap>(q)->q[g].Get(), t, i);
 }
 void VList::EndQuery(ID3D12QueryHeap* q, D3D12_QUERY_TYPE t, UINT i) {
+  gpu_work_ = true;
+  track_query(V_<VQueryHeap>(q), i, 1, false);
   FOR_G l[g]->EndQuery(V_<VQueryHeap>(q)->q[g].Get(), t, i);
 }
 void VList::ResolveQueryData(ID3D12QueryHeap* q, D3D12_QUERY_TYPE t, UINT s, UINT n, ID3D12Resource* d, UINT64 o) {
+  if (!V_<VResource>(d)->readback_) gpu_work_ = true;
+  track_query(V_<VQueryHeap>(q), s, n, true);
   note_readback(d);
   FOR_G l[g]->ResolveQueryData(V_<VQueryHeap>(q)->q[g].Get(), t, s, n, R(d, g), o);
 }
