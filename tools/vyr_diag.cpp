@@ -9,28 +9,46 @@
 #include "core/host_memory.h"
 #include "core/json.h"
 
+#include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstring>
+#include <filesystem>
 
 using namespace vyr;
+
+static double elapsed(double start) {
+  const double seconds = now_sec() - start;
+  if (!std::isfinite(seconds) || seconds <= 0) fail("Invalid diagnostic duration");
+  return seconds;
+}
 
 static double run_copy(Gpu& g, Queue& q, ID3D12Resource* dst, ID3D12Resource* src, uint64_t bytes) {
   CmdContext c(g.device(), q);
   c->CopyBufferRegion(dst, 0, src, 0, bytes);
   double t0 = now_sec();
   c.submit_and_wait();
-  return now_sec() - t0;
+  return elapsed(t0);
 }
 
 int main(int argc, char** argv) {
   int only = -1;
   std::string out = "bench/results/diag.json";
-  for (int i = 1; i < argc; ++i) {
-    std::string a = argv[i];
-    if (a == "--gpu" && i + 1 < argc) only = std::stoi(argv[++i]);
-    else if (a == "--out" && i + 1 < argc) out = argv[++i];
-  }
   try {
+    for (int i = 1; i < argc; ++i) {
+      const std::string a = argv[i];
+      if (i + 1 >= argc || !*argv[i + 1]) fail("Missing value for " + a);
+      if (a == "--gpu") {
+        const std::string value = argv[++i];
+        const char* end = value.data() + value.size();
+        const auto result = std::from_chars(value.data(), end, only);
+        if (result.ec != std::errc{} || result.ptr != end || only < 0) fail("Invalid --gpu index");
+      } else if (a == "--out") out = argv[++i];
+      else fail("Unknown argument " + a);
+    }
     auto gpus = enumerate_gpus();
+    if (gpus.empty() || (only >= 0 && size_t(only) >= gpus.size())) fail("No matching discrete GPU");
+    if (!ensure_gpus_idle(gpus, false)) return 2;
     std::vector<Gpu*> gp;
     for (auto& g : gpus) gp.push_back(g.get());
     const uint64_t B = 32 * MiB;
@@ -41,6 +59,7 @@ int main(int argc, char** argv) {
       Gpu& g = *gptr;
       if (only >= 0 && g.index() != only) continue;
       Json j = Json::object();
+      j["timings"] = "MEASURED";
       j["gpu"] = g.index();
       j["name"] = g.name();
       ComputeKernels k(g);
@@ -74,10 +93,10 @@ int main(int argc, char** argv) {
         uint64_t vb = b.submit();
         g.copy().wait_cpu(va);
         g.direct().wait_cpu(vb);
-        double t = now_sec() - t0;
+        double t = elapsed(t0);
         double serial = t_sh + t_sys_d2h;
         std::printf("  duplex: H2D||D2H %.2f ms vs serial %.2f ms  -> overlap factor %.2f (2.0 = full duplex)\n",
-                    t * 1e3, serial * 1e3, 2.0 * serial / (serial + 2 * t - serial) > 0 ? serial / t : 0.0);
+                    t * 1e3, serial * 1e3, serial / t);
         j["duplex_concurrent_ms"] = t * 1e3;
         j["duplex_serial_ms"] = serial * 1e3;
         j["duplex_speedup"] = serial / t;
@@ -94,7 +113,7 @@ int main(int argc, char** argv) {
           uint64_t vb = b.submit();
           qa.wait_cpu(va);
           qb.wait_cpu(vb);
-          return now_sec() - t0;
+          return elapsed(t0);
         };
         Queue copy2(g.device(), D3D12_COMMAND_LIST_TYPE_COPY, L"vyr.copy2");
         double t_shared = duplex(g.copy(), g.direct(), hr, B);
@@ -122,13 +141,16 @@ int main(int argc, char** argv) {
           double t3 = run_copy(g, g.copy(), d0.Get(), hr, S);
           PciInfo after = g.pci();
           refresh_live_link(after, g.desc().VendorId);
-          std::printf("  wake after %4d ms idle: link Gen%u x%u -> Gen%u x%u, 8 MiB H2D #1 %.2f ms, #2 %.2f ms, #3 %.2f ms\n",
-                      idle_ms, before.live_gen, before.live_width, after.live_gen, after.live_width, t1 * 1e3, t2 * 1e3,
-                      t3 * 1e3);
+          auto live = [](const PciInfo& p) {
+            if (!p.has_live_link()) return std::string("unknown");
+            return "Gen" + std::to_string(p.live_gen) + " x" + std::to_string(p.live_width);
+          };
+          std::printf("  wake after %4d ms idle: link %s -> %s, 8 MiB H2D #1 %.2f ms, #2 %.2f ms, #3 %.2f ms\n",
+                      idle_ms, live(before).c_str(), live(after).c_str(), t1 * 1e3, t2 * 1e3, t3 * 1e3);
           Json o = Json::object();
           o["idle_ms"] = idle_ms;
-          o["gen_before"] = before.live_gen;
-          o["gen_after"] = after.live_gen;
+          o["gen_before"] = before.has_live_link() ? Json(before.live_gen) : Json();
+          o["gen_after"] = after.has_live_link() ? Json(after.live_gen) : Json();
           o["first_ms"] = t1 * 1e3;
           o["second_ms"] = t2 * 1e3;
           o["third_ms"] = t3 * 1e3;
@@ -139,25 +161,21 @@ int main(int argc, char** argv) {
         Sleep(3000);
         const uint64_t S = 8 * MiB;
         double warm_ref = 1e30;
-        {
+        // Include the first cold transfer and the gaps between submissions.
+        // The sum of copy durations alone undercounts wall-clock recovery.
+        const double t0 = now_sec();
+        struct Sample { double duration, completed; };
+        std::vector<Sample> trace;
+        do {
           double t = run_copy(g, g.copy(), d0.Get(), hr, S);
-          (void)t;
-        }
-        double t0 = now_sec(), recovered = -1;
-        std::vector<double> trace;
-        while (now_sec() - t0 < 3.0) {
-          double t = run_copy(g, g.copy(), d0.Get(), hr, S);
-          trace.push_back(t);
+          trace.push_back({t, elapsed(t0)});
           warm_ref = std::min(warm_ref, t);
-        }
-        for (size_t i = 0; i < trace.size(); ++i) {
-          double acc = 0;
-          for (size_t k2 = 0; k2 <= i; ++k2) acc += trace[k2];
-          if (trace[i] < warm_ref * 1.15) { recovered = acc; break; }
-        }
-        std::printf("  ramp-up after 3 s idle: full link speed reached after %.0f ms of continuous transfers (%zu copies)\n",
-                    recovered * 1e3, trace.size());
-        j["rampup_ms"] = recovered * 1e3;
+        } while (trace.back().completed < 3.0);
+        const auto first = std::find_if(trace.begin(), trace.end(),
+                                        [&](const Sample& s) { return s.duration <= warm_ref * 1.15; });
+        std::printf("  ramp-up after 3 s idle: within 15%% of best copy after %.0f ms (%zu copies)\n",
+                    first->completed * 1e3, size_t(first - trace.begin()) + 1);
+        j["rampup_ms"] = first->completed * 1e3;
         // Keep-alive: does a tiny 64 KiB copy every 200 ms keep the link up?
         auto tiny = g.create_buffer(64 * KiB, D3D12_HEAP_TYPE_DEFAULT);
         double ka0 = now_sec();
@@ -187,7 +205,7 @@ int main(int argc, char** argv) {
         if (with_copy) vc = cc.submit();
         uint64_t v = c.submit();
         g.compute().wait_cpu(v);
-        double wall = now_sec() - t0;
+        double wall = elapsed(t0);
         if (with_copy) g.copy().wait_cpu(vc);
         return std::make_pair(tm.seconds(0, 1), wall);
       };
@@ -216,16 +234,17 @@ int main(int argc, char** argv) {
         double tc0 = now_sec();
         uint64_t vc = cc.submit();
         g.copy().wait_cpu(vc);
-        double tcopy = now_sec() - tc0;
+        double tcopy = elapsed(tc0);
         g.compute().wait_cpu(v);
-        double tall = now_sec() - t0;
+        double tall = elapsed(t0);
         std::printf("  copy during kernel: %.2f ms (alone %.2f ms), total %.2f ms\n", tcopy * 1e3, t_sh * 1e3, tall * 1e3);
         j["copy_during_kernel_ms"] = tcopy * 1e3;
         j["copy_alone_ms"] = t_sh * 1e3;
       }
       report.push(j);
     }
-    report.save(out);
+    if (out == "bench/results/diag.json") std::filesystem::create_directories("bench/results");
+    if (!report.save(out)) fail("Cannot write " + out);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "vyr_diag: %s\n", e.what());
     return 1;

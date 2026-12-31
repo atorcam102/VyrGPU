@@ -49,12 +49,14 @@ static Json d3d12_caps(Gpu& g) {
 int main(int argc, char** argv) {
   bool quick = false, allow_busy = false;
   std::string out = "bench/results/topology.json";
-  for (int i = 1; i < argc; ++i) {
-    if (!std::strcmp(argv[i], "--quick")) quick = true;
-    else if (!std::strcmp(argv[i], "--out") && i + 1 < argc) out = argv[++i];
-    else if (!std::strcmp(argv[i], "--allow-busy")) allow_busy = true;
-  }
   try {
+    for (int i = 1; i < argc; ++i) {
+      const std::string a = argv[i];
+      if (a == "--quick") quick = true;
+      else if (a == "--out" && i + 1 < argc && *argv[i + 1]) out = argv[++i];
+      else if (a == "--allow-busy") allow_busy = true;
+      else fail("Unknown or incomplete argument " + a);
+    }
     auto gpus = enumerate_gpus();
     if (gpus.empty()) fail("no hardware D3D12 adapters");
     if (!ensure_gpus_idle(gpus, allow_busy)) return 2;

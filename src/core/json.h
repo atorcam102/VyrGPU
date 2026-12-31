@@ -1,6 +1,7 @@
 // Minimal JSON value used for benchmark results and topology profiles.
 #pragma once
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
@@ -31,6 +32,9 @@ class Json {
   Type type() const { return type_; }
   bool is_null() const { return type_ == Type::Null; }
   double num(double def = 0) const { return type_ == Type::Number ? n_ : def; }
+  // Required measurement fields must not silently default to zero.
+  double nonnegative(const std::string& key) const;
+  uint64_t count(const std::string& key, uint64_t limit = (1ULL << 53) - 1) const;
   bool boolean(bool def = false) const { return type_ == Type::Bool ? b_ : def; }
   const std::string& str() const { return s_; }
 
