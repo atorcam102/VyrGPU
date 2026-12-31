@@ -23,6 +23,8 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ✅ 12/16/17/18 GiB and auto-calibrated maximum 18.5 GiB fully resident and verified
 - ✅ Residency proof by on-GPU bandwidth; overcommit classification (20 GiB → 19.25 resident + 0.75 RAM)
 - 🟡 Replication API exists (`LogicalSpace::replicate`), not yet benchmarked
+- ⏳ Run `logical_space_checks` on two GPUs and revalidate `vyr_vram` with a partial final page.
+  Check allocation retries, replica budgets, write invalidation and transfers in both directions.
 - ⏳ Migration of hot pages, eviction policy driven by DXGI budget notifications
 
 ## Phase 3 – Aggregated processing ✅

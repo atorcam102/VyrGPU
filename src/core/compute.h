@@ -70,6 +70,8 @@ class GpuTimer {
  private:
   ComPtr<ID3D12QueryHeap> heap_;
   ComPtr<ID3D12Resource> readback_;
+  uint32_t capacity_ = 0;
+  uint32_t resolved_ = 0;
   double freq_;
 };
 

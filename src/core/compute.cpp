@@ -219,31 +219,38 @@ uint32_t hash_work_ref(uint32_t x, uint32_t iters) {
 }
 
 // ---------------------------------------------------------------------------
-GpuTimer::GpuTimer(Gpu& gpu, Queue& queue, uint32_t max_queries) {
+GpuTimer::GpuTimer(Gpu& gpu, Queue& queue, uint32_t max_queries) : capacity_(max_queries) {
+  if (!capacity_) fail("GpuTimer: zero query capacity");
   D3D12_QUERY_HEAP_DESC qd{};
   qd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
   qd.Count = max_queries;
   VYR_CHECK(gpu.device()->CreateQueryHeap(&qd, IID_PPV_ARGS(&heap_)));
   readback_ = gpu.create_buffer(max_queries * 8ull, D3D12_HEAP_TYPE_READBACK);
   freq_ = static_cast<double>(queue.timestamp_frequency());
+  if (!freq_) fail("GpuTimer: zero timestamp frequency");
 }
 
 void GpuTimer::stamp(ID3D12GraphicsCommandList* l, uint32_t idx) {
+  if (idx >= capacity_) fail("GpuTimer::stamp: query index out of bounds");
   l->EndQuery(heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, idx);
 }
 
 void GpuTimer::resolve(ID3D12GraphicsCommandList* l, uint32_t count) {
+  if (!count || count > capacity_) fail("GpuTimer::resolve: invalid query count");
   l->ResolveQueryData(heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, count, readback_.Get(), 0);
+  resolved_ = count;
 }
 
 double GpuTimer::seconds(uint32_t a, uint32_t b) {
+  if (a >= resolved_ || b >= resolved_) fail("GpuTimer::seconds: unresolved timestamp");
   uint64_t* p = nullptr;
-  D3D12_RANGE r{0, (std::max(a, b) + 1) * 8ull};
+  D3D12_RANGE r{0, (uint64_t(std::max(a, b)) + 1) * 8};
   VYR_CHECK(readback_->Map(0, &r, reinterpret_cast<void**>(&p)));
-  double s = double(p[b] - p[a]) / freq_;
+  const uint64_t start = p[a], end = p[b];
   D3D12_RANGE w{0, 0};
   readback_->Unmap(0, &w);
-  return s;
+  if (end <= start) fail("GpuTimer::seconds: nonpositive timing interval");
+  return double(end - start) / freq_;
 }
 
 }  // namespace vyr

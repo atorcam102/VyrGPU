@@ -38,11 +38,25 @@ Every number below is **MEASURED** unless tagged **ESTIMATED**. Raw data is in
 
 ## 2. VRAM aggregation (`vyr_vram` → `vram_aggregation.json`, `vram_overcommit.json`)
 
+**Pending hardware verification.** The measurements below predate the
+allocation, transfer and counter fixes. Run `build/bin/logical_space_checks.exe`
+on two idle discrete GPUs. Then check a sub-MiB page, a partial page and
+interleaved pages without overwriting the historical reports.
+
+```powershell
+.\build\bin\vyr_vram.exe --sizes 0.00006103515625,0.25006103515625,0.5 --policy interleave --out build/tails.json
+```
+
+Check allocation sizes, both error counts and the number of bytes sampled
+on the host. A missing PCIe rate now yields `pass_data_residency_unknown`
+when the data is correct. The corresponding aggregate residency values are
+null. Data checks alone cannot prove how much memory stayed local.
+
 Memory categories:
 * **Physical aggregate:** sum of dedicated VRAM, 21.44 GiB.
 * **Allocated:** committed resources.
-* **Resident:** allocated minus pages whose on-GPU read bandwidth proves they
-  sit in system RAM (< 4× link bandwidth).
+* **Resident:** estimated from allocated bytes minus pages classified as
+  nonlocal by their read bandwidth (< 4× link bandwidth).
 * **Replicated:** copies on more than one GPU; 0 in these runs.
 * **Virtual accessible:** the logical address range.
 * **Paged to RAM:** demoted pages; the host working set confirms it.

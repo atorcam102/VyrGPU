@@ -49,14 +49,27 @@
 * No constant assumes x1: a different slot only changes the measurements.
 
 ### Logical resource space (`logical_space.*`, `tools/vyr_vram`)
-One logical address range made of 256 MiB pages. Each page lives on one GPU
+One logical address range made of pages up to 256 MiB by default. Each page lives on one GPU
 (placement: fill-in-order / proportional / interleave, under per-GPU limits
 derived from DXGI budgets). Optional read-only replicas.
-`for_each_segment` resolves any logical range to (GPU, resource, offset)
-segments so that work runs where the data is.
-Automatic capacity calibration: pages whose on-GPU read bandwidth is below
-4× the GPU's link bandwidth must be in system RAM. In that case the GPU's
-limit is lowered and the allocation retried.
+Allocations are rounded to 64 KiB. Aligned tails can be split across GPUs.
+The space publishes the new pages and updates its limits only after the
+entire allocation succeeds. The limits include read-only replicas.
+Replicating again refreshes a single destination copy. A host write
+invalidates replicas of the affected pages. Callers writing directly to a
+physical resource must refresh its replicas before consuming them.
+
+`for_each_segment` checks the whole range before dispatching any segment
+to its owner. A zero-length range at the end is valid. Transfers are
+synchronous and can still fail after writing part of a valid range.
+Callers serialize changes to the space. The cross-adapter channel checks
+buffer ownership and offsets, serializes slot reuse, and stops accepting
+copies after a partial submission.
+
+Automatic capacity calibration uses a heuristic. A page reading below
+four times the theoretical PCIe payload rate is treated as nonlocal.
+The tool lowers that GPU's limit and retries a maximum-size allocation.
+An unavailable link rate leaves residency unknown and disables that retry.
 
 ### Scheduler (`scheduler.*`, `tools/vyr_compute`)
 `T_g(n) = L_g + fill_g + n·max(in/BW_h2d, out/BW_d2h, (in/BW_h2d+out/BW_d2h)/duplex, 1/R_g)`
