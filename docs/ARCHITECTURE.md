@@ -55,6 +55,9 @@ derived from DXGI budgets). Optional read-only replicas.
 Allocations are rounded to 64 KiB. Aligned tails can be split across GPUs.
 The space publishes the new pages and updates its limits only after the
 entire allocation succeeds. The limits include read-only replicas.
+Proportional placement accounts for earlier allocations and replicas.
+Fill and interleave use any aligned space on the selected GPU before
+moving to the next device, even when only a partial page fits there.
 Replicating again refreshes a single destination copy. A host write
 invalidates replicas of the affected pages. Callers writing directly to a
 physical resource must refresh its replicas before consuming them.
@@ -70,6 +73,9 @@ Automatic capacity calibration uses a heuristic. A page reading below
 four times the theoretical PCIe payload rate is treated as nonlocal.
 The tool lowers that GPU's limit and retries a maximum-size allocation.
 An unavailable link rate leaves residency unknown and disables that retry.
+GPUs with no pages have no bandwidth or residency samples. They do not
+affect the aggregate classification. Each timestamp resolve requires
+a fresh stamp for every index in its range.
 
 ### Scheduler (`scheduler.*`, `tools/vyr_compute`)
 `T_g(n) = L_g + fill_g + n·max(in/BW_h2d, out/BW_d2h, (in/BW_h2d+out/BW_d2h)/duplex, 1/R_g)`

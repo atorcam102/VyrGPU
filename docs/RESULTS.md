@@ -40,7 +40,8 @@ Every number below is **MEASURED** unless tagged **ESTIMATED**. Raw data is in
 
 **Pending hardware verification.** The measurements below predate the
 allocation, transfer and counter fixes. Run `build/bin/logical_space_checks.exe`
-on two idle discrete GPUs. Then check a sub-MiB page, a partial page and
+on two idle discrete GPUs to check placement across allocations, transfers
+and timestamp batches. Then check a sub-MiB page, a partial page and
 interleaved pages without overwriting the historical reports.
 
 ```powershell
@@ -50,7 +51,8 @@ interleaved pages without overwriting the historical reports.
 Check allocation sizes, both error counts and the number of bytes sampled
 on the host. A missing PCIe rate now yields `pass_data_residency_unknown`
 when the data is correct. The corresponding aggregate residency values are
-null. Data checks alone cannot prove how much memory stayed local.
+null. A GPU with no pages has null page bandwidth and residency fields.
+Data checks alone cannot prove how much memory stayed local.
 
 Memory categories:
 * **Physical aggregate:** sum of dedicated VRAM, 21.44 GiB.

@@ -62,6 +62,8 @@ uint32_t hash_work_ref(uint32_t input, uint32_t iters);
 class GpuTimer {
  public:
   GpuTimer(Gpu& gpu, Queue& queue, uint32_t max_queries = 256);
+  // Each resolve consumes a fresh batch. Stamp every index in [0, count)
+  // before resolving, in any order. Stamping again invalidates prior reads.
   void stamp(ID3D12GraphicsCommandList* l, uint32_t idx);
   void resolve(ID3D12GraphicsCommandList* l, uint32_t count);
   // Seconds between two stamps (call after the list completed).
@@ -70,7 +72,7 @@ class GpuTimer {
  private:
   ComPtr<ID3D12QueryHeap> heap_;
   ComPtr<ID3D12Resource> readback_;
-  uint32_t capacity_ = 0;
+  std::vector<uint8_t> stamped_;
   uint32_t resolved_ = 0;
   double freq_;
 };

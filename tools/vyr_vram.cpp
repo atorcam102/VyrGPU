@@ -312,7 +312,8 @@ int main(int argc, char** argv) {
       for (size_t i = 0; i < space.pages().size(); ++i) {
         const Page& p = space.pages()[i];
         const uint64_t bytes = std::min(p.size, MiB);
-        const uint64_t off = (rng() % (p.size / bytes)) * bytes;
+        // A whole-MiB block index can never reach a final partial block.
+        const uint64_t off = p.size % MiB ? p.size - bytes : (rng() % (p.size / MiB)) * MiB;
         space.read(p.logical + off, buf.data(), bytes);
         uint64_t w0 = (p.logical + off) / 4;
         for (size_t k = 0; k < bytes / sizeof(buf[0]); ++k)
@@ -344,13 +345,14 @@ int main(int argc, char** argv) {
         // valid link rate a zero threshold would classify every page as local.
         refresh_live_link(gp[g]->pci(), gp[g]->desc().VendorId);
         double link = gp[g]->pci().theoretical_bw_effective() / 1e9;
-        const bool known = n == 0 || (std::isfinite(link) && link > 0);
-        residency_known &= known;
+        const bool link_known = std::isfinite(link) && link > 0;
+        const bool known = n > 0 && link_known;
+        if (n) residency_known &= known;
         for (size_t i = 0; i < pr.size(); ++i)
           if (known && pr[i].gpu == int(g) && pr[i].steady_read_gbps < 4.0 * link)
             demoted[g] += space.pages()[i].size;
         bool vram = known && demoted[g] == 0;
-        all_vram = all_vram && vram;
+        if (n) all_vram &= vram;
         int64_t local_delta = int64_t(after[g].local_usage) - int64_t(before[g].local_usage);
         int64_t nonlocal_delta = int64_t(after[g].nonlocal_usage) - int64_t(before[g].nonlocal_usage);
         Json o = Json::object();
@@ -363,18 +365,21 @@ int main(int argc, char** argv) {
         o["nonlocal_usage_delta_bytes"] = (long long)nonlocal_delta;
         o["local_usage_bytes"] = after[g].local_usage;
         o["local_budget_bytes"] = after[g].local_budget;
-        o["first_pass_page_read_GBps_min"] = n ? mn_first : 0.0;
-        o["page_read_GBps_min"] = n ? mn : 0.0;
-        o["page_read_GBps_avg"] = n ? sum / n : 0.0;
-        o["page_read_GBps_max"] = mx;
-        o["pcie_link_GBps"] = link > 0 ? Json(link) : Json();
+        o["first_pass_page_read_GBps_min"] = n ? Json(mn_first) : Json();
+        o["page_read_GBps_min"] = n ? Json(mn) : Json();
+        o["page_read_GBps_avg"] = n ? Json(sum / n) : Json();
+        o["page_read_GBps_max"] = n ? Json(mx) : Json();
+        o["pcie_link_GBps"] = link_known ? Json(link) : Json();
         o["all_pages_vram_resident"] = known ? Json(vram) : Json();
         o["demoted_bytes_detected_by_bandwidth"] = known ? Json(demoted[g]) : Json();
         per.push(o);
-        const char* label = !known ? "UNKNOWN LINK" : vram ? "VRAM-resident" : "SOME PAGES IN SYSTEM RAM";
-        std::printf("  gpu%zu %-26s pages %3d  alloc %10s  local %+7.2f GiB  nonlocal %+6.2f GiB  read %6.1f..%6.1f GB/s  %s\n",
+        const char* label = !n ? "NO PAGES" : !known ? "UNKNOWN LINK" :
+                            vram ? "VRAM-resident" : "SOME PAGES IN SYSTEM RAM";
+        std::printf("  gpu%zu %-26s pages %3d  alloc %10s  local %+7.2f GiB  nonlocal %+6.2f GiB  ",
                     g, gp[g]->name().c_str(), n, fmt_bytes(st.allocated_per_gpu[g]).c_str(), double(local_delta) / GiB,
-                    double(nonlocal_delta) / GiB, n ? mn : 0.0, mx, label);
+                    double(nonlocal_delta) / GiB);
+        if (n) std::printf("read %6.1f..%6.1f GB/s  ", mn, mx);
+        std::puts(label);
         if (demoted[g]) std::printf("       -> %s of gpu%zu pages read at PCIe speed\n",
                                     fmt_bytes(demoted[g]).c_str(), g);
       }

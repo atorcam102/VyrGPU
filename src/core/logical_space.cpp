@@ -47,30 +47,35 @@ uint64_t LogicalSpace::allocate(uint64_t size, Placement policy, const std::vect
   size_t rr = pages_.empty() ? 0 : (size_t(pages_.back().gpu) + 1) % gpus_.size();
   uint64_t cursor = base;
   while (remaining) {
-    const uint64_t sz = std::min({page_bytes_, remaining, *std::max_element(room.begin(), room.end())});
+    const uint64_t requested = std::min(page_bytes_, remaining);
     size_t target = gpus_.size();
     switch (policy) {
       case Placement::FillInOrder:
         for (size_t g = 0; g < gpus_.size(); ++g)
-          if (room[g] >= sz) { target = g; break; }
+          if (room[g]) { target = g; break; }
         break;
       case Placement::Interleave:
         for (size_t k = 0; k < gpus_.size(); ++k) {
           size_t g = (rr + k) % gpus_.size();
-          if (room[g] >= sz) { target = g; rr = g + 1; break; }
+          if (room[g]) { target = g; rr = g + 1; break; }
         }
         break;
       case Placement::Proportional: {
+        const uint64_t sz = std::min(requested, *std::max_element(room.begin(), room.end()));
         double best = 2.0;
         for (size_t g = 0; g < gpus_.size(); ++g) {
-          if (room[g] < sz) continue;
-          double fraction = double(next_used[g] - used_[g] + sz) / double(limit[g]);
+          if (!sz || room[g] < sz) continue;
+          // Previously committed pages and replicas also occupy the budget.
+          const double fraction = double(next_used[g] + sz) / double(limit[g]);
           if (fraction < best) { best = fraction; target = g; }
         }
         break;
       }
     }
-    if (!sz || target == gpus_.size()) fail("LogicalSpace::allocate: invalid placement");
+    if (target == gpus_.size()) fail("LogicalSpace::allocate: invalid placement");
+    // Fill and interleave must respect the selected GPU even if only an
+    // aligned tail fits there and a different member can fit a full page.
+    const uint64_t sz = std::min(requested, room[target]);
     Page p;
     p.logical = cursor;
     p.size = sz;

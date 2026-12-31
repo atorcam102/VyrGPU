@@ -1,4 +1,5 @@
 // Opt-in hardware checks. No mocks or synthetic capacity measurements.
+#include "core/compute.h"
 #include "core/host_memory.h"
 #include "core/logical_space.h"
 
@@ -62,6 +63,37 @@ void check_placement(const std::vector<Gpu*>& pair) {
     space.release();
     require(space.allocate(1, policy, limits) == 0 && space.size() == kBlock, "Release retained capacity");
   }
+  for (auto policy : {Placement::FillInOrder, Placement::Interleave}) {
+    LogicalSpace space(pair, kPage);
+    space.allocate(kPage, policy, {kBlock, kPage});
+    require(space.pages().size() == 2 && space.pages()[0].gpu == 0 && space.pages()[0].size == kBlock &&
+                space.pages()[1].gpu == 1 && space.pages()[1].size == kPage - kBlock,
+            "Skipped an aligned tail on the selected GPU");
+  }
+  LogicalSpace proportional(pair, kBlock);
+  for (int i = 0; i < 3; ++i)
+    proportional.allocate(kBlock, Placement::Proportional, {4 * kBlock, 2 * kBlock});
+  const auto stats = proportional.stats();
+  require(stats.allocated_per_gpu[0] == 2 * kBlock && stats.allocated_per_gpu[1] == kBlock,
+          "Proportional placement ignored earlier allocations");
+}
+
+void check_timestamps(Gpu& gpu) {
+  GpuTimer timer(gpu, gpu.direct(), 2);
+  CmdContext cmd(gpu.device(), gpu.direct());
+  expect_rejection("unstamped", [&] { timer.resolve(cmd.list(), 2); });
+  expect_rejection("out of bounds", [&] { timer.stamp(cmd.list(), 2); });
+  timer.stamp(cmd.list(), 1);
+  expect_rejection("unstamped", [&] { timer.resolve(cmd.list(), 2); });
+  timer.stamp(cmd.list(), 0);
+  timer.resolve(cmd.list(), 2);
+  cmd.submit_and_wait();
+  cmd.begin();
+  timer.stamp(cmd.list(), 0);
+  expect_rejection("unresolved", [&] { timer.seconds(0, 1); });
+  expect_rejection("unstamped", [&] { timer.resolve(cmd.list(), 2); });
+  timer.resolve(cmd.list(), 1);
+  cmd.submit_and_wait();
 }
 
 void check_transfers(const std::vector<Gpu*>& pair) {
@@ -136,6 +168,7 @@ int main() {
     if (!ensure_gpus_idle(gpus, false)) return 2;
     const std::vector<Gpu*> pair{gpus[0].get(), gpus[1].get()};
     check_placement(pair);
+    for (auto* gpu : pair) check_timestamps(*gpu);
     check_transfers(pair);
     std::puts("Logical space and bidirectional transfer checks passed");
     return 0;

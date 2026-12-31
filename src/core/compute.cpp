@@ -219,25 +219,31 @@ uint32_t hash_work_ref(uint32_t x, uint32_t iters) {
 }
 
 // ---------------------------------------------------------------------------
-GpuTimer::GpuTimer(Gpu& gpu, Queue& queue, uint32_t max_queries) : capacity_(max_queries) {
-  if (!capacity_) fail("GpuTimer: zero query capacity");
+GpuTimer::GpuTimer(Gpu& gpu, Queue& queue, uint32_t max_queries) {
+  if (!max_queries) fail("GpuTimer: zero query capacity");
   D3D12_QUERY_HEAP_DESC qd{};
   qd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
   qd.Count = max_queries;
   VYR_CHECK(gpu.device()->CreateQueryHeap(&qd, IID_PPV_ARGS(&heap_)));
+  stamped_.resize(max_queries);
   readback_ = gpu.create_buffer(max_queries * 8ull, D3D12_HEAP_TYPE_READBACK);
   freq_ = static_cast<double>(queue.timestamp_frequency());
   if (!freq_) fail("GpuTimer: zero timestamp frequency");
 }
 
 void GpuTimer::stamp(ID3D12GraphicsCommandList* l, uint32_t idx) {
-  if (idx >= capacity_) fail("GpuTimer::stamp: query index out of bounds");
+  if (idx >= stamped_.size()) fail("GpuTimer::stamp: query index out of bounds");
   l->EndQuery(heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, idx);
+  stamped_[idx] = 1;
+  resolved_ = 0;
 }
 
 void GpuTimer::resolve(ID3D12GraphicsCommandList* l, uint32_t count) {
-  if (!count || count > capacity_) fail("GpuTimer::resolve: invalid query count");
+  if (!count || count > stamped_.size()) fail("GpuTimer::resolve: invalid query count");
+  if (std::find(stamped_.begin(), stamped_.begin() + count, 0) != stamped_.begin() + count)
+    fail("GpuTimer::resolve: unstamped timestamp in range");
   l->ResolveQueryData(heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, count, readback_.Get(), 0);
+  std::fill(stamped_.begin(), stamped_.end(), 0);
   resolved_ = count;
 }
 
