@@ -3,17 +3,17 @@
 // host synchronisation, mapped memory, memory requirements, swapchains and
 // descriptor update templates.
 #include "vk_mirror.h"
+#include "vk_queues.h"
 #include "vk_wait.h"
 
 #include <algorithm>
 #include <cstdarg>
 #include <string>
-
-extern HMODULE g_vk_real;  // System32 vulkan-1.dll (vyr_vk.cpp)
+#include <type_traits>
 
 namespace vyrvk {
 
-void* g_fallback[kCommands];  // loader entry points, used for devices that are not virtual
+FallbackTable g_fallback;
 
 const char* const kCommandNames[kCommands] = {
 #include "vk_mirror_names.inc"
@@ -21,7 +21,7 @@ const char* const kCommandNames[kCommands] = {
 
 // ---------------------------------------------------------------------------
 namespace {
-std::atomic<int> g_ndev{0};
+std::mutex g_dev_writers;
 struct DevSlot {
   std::atomic<const void*> key{nullptr};
   std::atomic<Dev*> dev{nullptr};
@@ -38,18 +38,23 @@ Dev* dev_of(const void* h) {
     if (s.key.load(std::memory_order_acquire) == key) return s.dev.load(std::memory_order_acquire);
   return nullptr;
 }
-void register_dev(Dev* d) {
+bool register_dev(Dev* d) {
+  // Slot selection, publication and removal must be serialized. Publishing
+  // the pointer before racing a CAS on the key can overwrite another device.
+  std::lock_guard lk(g_dev_writers);
   const void* key = *reinterpret_cast<const void* const*>(d->dev[0]);
   for (auto& s : g_devs) {
-    const void* expected = nullptr;
     if (s.key.load() == nullptr) {
       s.dev.store(d, std::memory_order_release);
-      if (s.key.compare_exchange_strong(expected, key)) return;
+      s.key.store(key, std::memory_order_release);
+      return true;
     }
   }
-  vlog("too many virtual devices: mirroring disabled for this one");
+  vlog("too many virtual devices for the mirror");
+  return false;
 }
 void unregister_dev(Dev* d) {
+  std::lock_guard lk(g_dev_writers);
   for (auto& s : g_devs)
     if (s.dev.load() == d) {
       s.key.store(nullptr);
@@ -73,6 +78,11 @@ void* fallback(const char* name) {
 
 namespace vyrvk {
 #include "vk_mirror.inc"
+
+void Ctx::sharing(VkSharingMode& mode, uint32_t& count, const uint32_t*& families) {
+  if (mode == VK_SHARING_MODE_CONCURRENT)
+    translate_sharing(d->qf_map[g], mode, count, families, alloc<uint32_t>(count));
+}
 
 const void* Ctx::chain(const void* p) {
   if (!p) return nullptr;
@@ -144,24 +154,6 @@ void custom_VkPipelineCacheCreateInfo(Ctx& c, VkPipelineCacheCreateInfo& ci) {
   ci.pInitialData = nullptr;
 }
 
-namespace {
-struct MemInfo {
-  VkDeviceSize size;
-  uint32_t type;
-};
-std::mutex g_meminfo_mu;
-std::unordered_map<VkDeviceMemory, MemInfo> g_meminfo;
-}  // namespace
-
-void after_create(Dev* d, const char* cmd, VkDevice, const void* ci, uint64_t h0) {
-  if (strcmp(cmd, "vkAllocateMemory") == 0 && ci && h0) {
-    auto* ai = static_cast<const VkMemoryAllocateInfo*>(ci);
-    std::lock_guard lk(g_meminfo_mu);
-    g_meminfo[reinterpret_cast<VkDeviceMemory>(h0)] = {ai->allocationSize, ai->memoryTypeIndex};
-  }
-  (void)d;
-}
-
 // ---------------------------------------------------------------------------
 // Host-visible memory: the application writes through GPU0's mapping; the
 // twins are mapped too and receive a copy before every submission (coherent
@@ -187,40 +179,55 @@ static void copy_to_twins(Dev* d, MappedRange& m, VkDeviceSize off, VkDeviceSize
     if (m.pg[g]) memcpy(static_cast<char*>(m.pg[g]) + off, static_cast<char*>(m.p0) + off, size_t(size));
 }
 
-static void flush_twin(Dev* d, int g, VkDeviceMemory mem0, VkDeviceSize off, VkDeviceSize size) {
+static VkResult flush_twin(Dev* d, int g, VkDeviceMemory mem0, VkDeviceSize off, VkDeviceSize size) {
   Ctx c{d, g, &arena()};
   VkMappedMemoryRange r{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, c.h(mem0), off, size};
-  d->fn[g].vkFlushMappedMemoryRanges(d->dev[g], 1, &r);
+  return d->fn[g].vkFlushMappedMemoryRanges(d->dev[g], 1, &r);
 }
 
-void sync_mapped(Dev* d) {
+static void sync_mapped(Dev* d) {
+  // A coherent primary type is only paired with coherent types. Flushing
+  // an arbitrary partial map would also violate nonCoherentAtomSize rules.
   std::lock_guard lk(d->mem_mu);
-  for (auto& [mem, m] : d->mapped) {
-    if (!m.coherent) continue;
-    copy_to_twins(d, m, 0, m.size);
-    for (int g = 1; g < d->n; ++g)
-      if (m.pg[g]) flush_twin(d, g, mem, m.offset, VK_WHOLE_SIZE);  // twin type may not be coherent
-  }
+  for (auto& [mem, m] : d->mapped)
+    if (m.coherent) copy_to_twins(d, m, 0, m.size);
 }
 
-static VkResult map_twins(Dev* d, VkDeviceMemory mem, VkDeviceSize offset, VkDeviceSize size, void* p0) {
-  MemInfo mi{0, 0};
-  {
-    std::lock_guard lk(g_meminfo_mu);
-    auto it = g_meminfo.find(mem);
-    if (it != g_meminfo.end()) mi = it->second;
-  }
+static VkResult map_twins(Dev* d, VkDeviceMemory mem, VkDeviceSize offset, VkDeviceSize size, void** pp) {
   MappedRange m{};
   m.mem0 = mem;
-  m.p0 = p0;
+  m.p0 = *pp;
   m.offset = offset;
-  m.size = size == VK_WHOLE_SIZE ? (mi.size > offset ? mi.size - offset : 0) : size;
-  m.coherent = mi.type < d->mt_flags.size() && (d->mt_flags[mi.type] & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-  ArenaScope as;
+  VkDeviceMemory handles[kMaxGpus] = {mem};
+  int mapped = 1;
+  auto rollback = [&](VkResult result) {
+    for (int g = mapped - 1; g >= 0; --g) d->fn[g].vkUnmapMemory(d->dev[g], handles[g]);
+    *pp = nullptr;
+    return result;
+  };
+  Dev::Allocation allocation{};
+  {
+    std::lock_guard lk(d->mem_mu);
+    auto it = d->allocations.find(mem);
+    if (it != d->allocations.end()) allocation = it->second;
+  }
+  if (offset >= allocation.size) return rollback(VK_ERROR_MEMORY_MAP_FAILED);
+  m.size = size == VK_WHOLE_SIZE ? allocation.size - offset : size;
+  if (!m.size || m.size > allocation.size - offset) return rollback(VK_ERROR_MEMORY_MAP_FAILED);
+  m.coherent = allocation.coherent;
   for (int g = 1; g < d->n; ++g) {
     Ctx c{d, g, &arena()};
-    VkDeviceMemory tw = c.h(mem);
-    if (!tw || d->fn[g].vkMapMemory(d->dev[g], tw, offset, size, 0, &m.pg[g]) != VK_SUCCESS) m.pg[g] = nullptr;
+    handles[g] = c.h(mem);
+    if (!handles[g]) return rollback(VK_ERROR_MEMORY_MAP_FAILED);
+    VkResult r = d->fn[g].vkMapMemory(d->dev[g], handles[g], offset, size, 0, &m.pg[g]);
+    if (r != VK_SUCCESS) return rollback(r);
+    ++mapped;
+  }
+  try {
+    std::lock_guard lk(d->mem_mu);
+    d->mapped.emplace(mem, m);
+  } catch (const std::bad_alloc&) {
+    return rollback(VK_ERROR_OUT_OF_HOST_MEMORY);
   }
   if (verify_enabled() && m.size) {
     // Read-back check: after the application's fence wait both GPUs have
@@ -243,8 +250,6 @@ static VkResult map_twins(Dev* d, VkDeviceMemory mem, VkDeviceSize offset, VkDev
                 (unsigned long long)h0);
     }
   }
-  std::lock_guard lk(d->mem_mu);
-  d->mapped[mem] = m;
   return VK_SUCCESS;
 }
 
@@ -257,12 +262,11 @@ static void unmap_twins(Dev* d, VkDeviceMemory mem, bool copy) {
     m = it->second;
     d->mapped.erase(it);
   }
-  if (copy) copy_to_twins(d, m, 0, m.size);
+  if (copy && m.coherent) copy_to_twins(d, m, 0, m.size);
   ArenaScope as;
   for (int g = 1; g < d->n; ++g) {
     if (!m.pg[g]) continue;
     Ctx c{d, g, &arena()};
-    if (copy) flush_twin(d, g, mem, m.offset, VK_WHOLE_SIZE);
     d->fn[g].vkUnmapMemory(d->dev[g], c.h(mem));
   }
 }
@@ -277,7 +281,7 @@ static void combine(Dev* d, int g, VkMemoryRequirements& r, const VkMemoryRequir
         (rg.memoryTypeBits >> d->mt_map[g][i] & 1))
       bits |= 1u << i;
   if (!bits) vlog("memory requirements: no memory type valid on GPU0 and GPU%d", g);
-  else r.memoryTypeBits = bits;
+  r.memoryTypeBits = bits;
 }
 
 static void combine2(Dev* d, int g, VkMemoryRequirements2* r, const VkMemoryRequirements2& rg,
@@ -291,23 +295,77 @@ static void combine2(Dev* d, int g, VkMemoryRequirements2* r, const VkMemoryRequ
     }
 }
 
+// Never expose an incomplete group. A successful creation can immediately
+// be followed by a bind, a submission or an infinite wait.
+template <class Info, class Handle, class Create, class Destroy, class Translate>
+static VkResult create_group(Dev* d, const Info* ci, const VkAllocationCallbacks* allocator, Handle* out,
+                             Create create, Destroy destroy, Translate translate) {
+  ArenaScope as;
+  Handle handles[kMaxGpus]{};
+  int created = 0;
+  VkResult result = VK_SUCCESS;
+  try {
+    for (int g = 0; g < d->n; ++g) {
+      Ctx c{d, g, &arena()};
+      const auto* translated = g ? translate(c, ci, 1) : ci;
+      if (c.missing) {
+        result = VK_ERROR_DEVICE_LOST;
+        break;
+      }
+      result = (d->fn[g].*create)(d->dev[g], translated, allocator, &handles[g]);
+      if (result != VK_SUCCESS) break;
+      ++created;
+    }
+    if (result == VK_SUCCESS) {
+      for (int g = 1; g < d->n; ++g)
+        d->put(handle_type<Handle>(), g, reinterpret_cast<uint64_t>(handles[0]),
+               reinterpret_cast<uint64_t>(handles[g]));
+      if constexpr (std::is_same_v<Handle, VkDeviceMemory>) {
+        const auto flags = d->mt_flags[ci->memoryTypeIndex];
+        std::lock_guard lk(d->mem_mu);
+        d->allocations[handles[0]] = {ci->allocationSize, (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0};
+      }
+      *out = handles[0];
+      return VK_SUCCESS;
+    }
+  } catch (const std::bad_alloc&) {
+    result = VK_ERROR_OUT_OF_HOST_MEMORY;
+  }
+  if (created) d->erase(handle_type<Handle>(), reinterpret_cast<uint64_t>(handles[0]));
+  for (int g = created - 1; g >= 0; --g) (d->fn[g].*destroy)(d->dev[g], handles[g], allocator);
+  *out = VK_NULL_HANDLE;
+  return result;
+}
+
 template <class Submit, class Fn, class Translate>
 static VkResult submit_mirrored(Dev* d, Fn fn, Translate translate, VkQueue queue, uint32_t n,
                                 const Submit* submits, VkFence fence) {
-  if (d->mirror) sync_mapped(d);
-  VkResult r = (d->fn[0].*fn)(queue, n, submits, fence);
-  if (r != VK_SUCCESS || !d->mirror) return r;
   ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkQueue q = c.h(queue);
-    VkFence f = c.h(fence);
-    if (!q || (fence && !f)) {
-      vlog("missing queue or fence on GPU%d after submission to GPU0", g);
-      return VK_ERROR_DEVICE_LOST;
+  VkQueue queues[kMaxGpus] = {queue};
+  VkFence fences[kMaxGpus] = {fence};
+  const Submit* batches[kMaxGpus] = {submits};
+  // Resolve every nested command buffer and semaphore before GPU0 can
+  // accept work. No translation allocation may fail after that point.
+  try {
+    for (int g = 1; g < d->n; ++g) {
+      Ctx c{d, g, &arena()};
+      queues[g] = c.h(queue);
+      fences[g] = c.h(fence);
+      batches[g] = translate(c, submits, n);
+      if (c.missing || !(d->fn[g].*fn)) {
+        vlog("missing queue, object or submit entry point on GPU%d", g);
+        return VK_ERROR_DEVICE_LOST;
+      }
     }
-    VkResult rg = (d->fn[g].*fn)(q, n, translate(c, submits, n), f);
+  } catch (const std::bad_alloc&) {
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+  }
+  sync_mapped(d);
+  for (int g = 0; g < d->n; ++g) {
+    auto lock = d->lock_queue(g, queues[g]);
+    VkResult rg = (d->fn[g].*fn)(queues[g], n, batches[g], fences[g]);
     if (rg != VK_SUCCESS) {
+      if (!g) return rg;
       // GPU0 may already have modified resources. Retrying the same submit
       // as if nothing happened is unsafe, and its twin fence may never fire.
       vlog("submission failed on GPU%d after submission to GPU0: %d", g, rg);
@@ -332,19 +390,22 @@ static bool wait_handles(Dev* d, uint32_t count, const T* handles, const T** per
 }
 
 static VkResult wait_semaphores(Dev* d, PFN_vkWaitSemaphores VkFns::*fn, const VkSemaphoreWaitInfo* info,
-                                uint64_t timeout) {
+                                uint64_t timeout) try {
   WaitBudget budget{timeout};
   ArenaScope as;
   const VkSemaphore* handles[kMaxGpus];
   if (!wait_handles(d, info->semaphoreCount, info->pSemaphores, handles)) return VK_ERROR_DEVICE_LOST;
   bool all = !(info->flags & VK_SEMAPHORE_WAIT_ANY_BIT);
   return wait_mirrored(d->n, info->semaphoreCount, all, budget, [&](int g, uint32_t first, uint32_t n, uint64_t ns) {
+    if (!(d->fn[g].*fn)) return VK_ERROR_DEVICE_LOST;
     VkSemaphoreWaitInfo subset = *info;
     subset.semaphoreCount = n;
     subset.pSemaphores = handles[g] + first;
     subset.pValues = info->pValues + first;
     return (d->fn[g].*fn)(d->dev[g], &subset, ns);
   });
+} catch (const std::bad_alloc&) {
+  return VK_ERROR_OUT_OF_HOST_MEMORY;
 }
 
 static VkResult semaphore_counter(Dev* d, PFN_vkGetSemaphoreCounterValue VkFns::*fn, VkSemaphore semaphore,
@@ -353,7 +414,7 @@ static VkResult semaphore_counter(Dev* d, PFN_vkGetSemaphoreCounterValue VkFns::
   for (int g = 0; g < d->n; ++g) {
     Ctx c{d, g, &arena()};
     VkSemaphore handle = g ? c.h(semaphore) : semaphore;
-    if (!handle) return VK_ERROR_DEVICE_LOST;
+    if (!handle || !(d->fn[g].*fn)) return VK_ERROR_DEVICE_LOST;
     uint64_t current;
     VkResult r = (d->fn[g].*fn)(d->dev[g], handle, &current);
     if (r != VK_SUCCESS) return r;
@@ -365,11 +426,18 @@ static VkResult semaphore_counter(Dev* d, PFN_vkGetSemaphoreCounterValue VkFns::
 
 static VkResult signal_semaphore(Dev* d, PFN_vkSignalSemaphore VkFns::*fn, const VkSemaphoreSignalInfo* info) {
   ArenaScope as;
+  const VkSemaphoreSignalInfo* signals[kMaxGpus] = {info};
+  try {
+    for (int g = 1; g < d->n; ++g) {
+      Ctx c{d, g, &arena()};
+      signals[g] = x_VkSemaphoreSignalInfo(c, info, 1);
+      if (c.missing || !(d->fn[g].*fn)) return VK_ERROR_DEVICE_LOST;
+    }
+  } catch (const std::bad_alloc&) {
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+  }
   for (int g = 0; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    const auto* signal = g ? x_VkSemaphoreSignalInfo(c, info, 1) : info;
-    if (!signal->semaphore) return VK_ERROR_DEVICE_LOST;
-    VkResult r = (d->fn[g].*fn)(d->dev[g], signal);
+    VkResult r = (d->fn[g].*fn)(d->dev[g], signals[g]);
     if (r != VK_SUCCESS) {
       if (!g) return r;
       vlog("timeline signal failed on GPU%d after signaling GPU0: %d", g, r);
@@ -387,6 +455,86 @@ using namespace vyrvk;
 // Custom wrappers
 extern "C" {
 
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateFence(VkDevice device, const VkFenceCreateInfo* ci,
+                                                 const VkAllocationCallbacks* a, VkFence* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkCreateFence)(device, ci, a, out);
+  return create_group(d, ci, a, out, &VkFns::vkCreateFence, &VkFns::vkDestroyFence, x_VkFenceCreateInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateSemaphore(VkDevice device, const VkSemaphoreCreateInfo* ci,
+                                                     const VkAllocationCallbacks* a, VkSemaphore* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkCreateSemaphore)(device, ci, a, out);
+  return create_group(d, ci, a, out, &VkFns::vkCreateSemaphore, &VkFns::vkDestroySemaphore, x_VkSemaphoreCreateInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateEvent(VkDevice device, const VkEventCreateInfo* ci,
+                                                 const VkAllocationCallbacks* a, VkEvent* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkCreateEvent)(device, ci, a, out);
+  return create_group(d, ci, a, out, &VkFns::vkCreateEvent, &VkFns::vkDestroyEvent, x_VkEventCreateInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetEventStatus(VkDevice device, VkEvent event) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkGetEventStatus)(device, event);
+  VkResult status = VK_EVENT_SET;
+  for (int g = 0; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    VkEvent e = g ? c.h(event) : event;
+    if (!e) return VK_ERROR_DEVICE_LOST;
+    VkResult result = d->fn[g].vkGetEventStatus(d->dev[g], e);
+    if (result != VK_EVENT_SET && result != VK_EVENT_RESET) return result;
+    if (result == VK_EVENT_RESET) status = VK_EVENT_RESET;
+  }
+  return status;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateCommandPool(VkDevice device, const VkCommandPoolCreateInfo* ci,
+                                                       const VkAllocationCallbacks* a, VkCommandPool* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkCreateCommandPool)(device, ci, a, out);
+  return create_group(d, ci, a, out, &VkFns::vkCreateCommandPool, &VkFns::vkDestroyCommandPool,
+                      x_VkCommandPoolCreateInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo* ai,
+                                                            VkCommandBuffer* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkAllocateCommandBuffers)(device, ai, out);
+  ArenaScope as;
+  const uint32_t n = ai->commandBufferCount;
+  VkCommandPool pools[kMaxGpus]{};
+  VkCommandBuffer* buffers[kMaxGpus]{};
+  int created = 0;
+  VkResult result = VK_SUCCESS;
+  try {
+    for (int g = 0; g < d->n; ++g) {
+      Ctx c{d, g, &arena()};
+      const auto* info = g ? x_VkCommandBufferAllocateInfo(c, ai, 1) : ai;
+      pools[g] = info->commandPool;
+      buffers[g] = g ? c.alloc<VkCommandBuffer>(n) : out;
+      result = d->fn[g].vkAllocateCommandBuffers(d->dev[g], info, buffers[g]);
+      if (result != VK_SUCCESS) break;
+      ++created;
+    }
+    if (result == VK_SUCCESS) {
+      for (int g = 1; g < d->n; ++g)
+        for (uint32_t i = 0; i < n; ++i) d->dput(g, out[i], buffers[g][i]);
+      return VK_SUCCESS;
+    }
+  } catch (const std::bad_alloc&) {
+    result = VK_ERROR_OUT_OF_HOST_MEMORY;
+  }
+  if (created)
+    for (uint32_t i = 0; i < n; ++i) d->derase(out[i]);
+  for (int g = created - 1; g >= 0; --g)
+    d->fn[g].vkFreeCommandBuffers(d->dev[g], pools[g], n, buffers[g]);
+  std::fill_n(out, n, VK_NULL_HANDLE);
+  return result;
+}
+
 VKAPI_ATTR void VKAPI_CALL Vyr_vkGetDeviceQueue(VkDevice device, uint32_t family, uint32_t index, VkQueue* q) {
   Dev* d = dev_of(device);
   auto loader = FB(vkGetDeviceQueue);
@@ -396,11 +544,8 @@ VKAPI_ATTR void VKAPI_CALL Vyr_vkGetDeviceQueue(VkDevice device, uint32_t family
     Ctx c{d, g, &arena()};
     uint32_t fg = c.qf(family);
     VkQueue qg = VK_NULL_HANDLE;
-    loader(d->dev[g], fg, std::min(index, d->qf_count[g][fg] - 1), &qg);
-    if (qg) {
-      d->dput(g, *q, qg);
-      if (!d->any_queue[g]) d->any_queue[g] = qg;
-    }
+    loader(d->dev[g], fg, index, &qg);
+    if (qg) d->dput(g, *q, qg);
   }
 }
 
@@ -415,13 +560,9 @@ VKAPI_ATTR void VKAPI_CALL Vyr_vkGetDeviceQueue2(VkDevice device, const VkDevice
     VkDeviceQueueInfo2 i = *info;
     i.pNext = c.chain(i.pNext);
     i.queueFamilyIndex = c.qf(info->queueFamilyIndex);
-    i.queueIndex = std::min(info->queueIndex, d->qf_count[g][i.queueFamilyIndex] - 1);
     VkQueue qg = VK_NULL_HANDLE;
     loader(d->dev[g], &i, &qg);
-    if (qg) {
-      d->dput(g, *q, qg);
-      if (!d->any_queue[g]) d->any_queue[g] = qg;
-    }
+    if (qg) d->dput(g, *q, qg);
   }
 }
 
@@ -429,6 +570,13 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueueSubmit(VkQueue queue, uint32_t n, cons
   Dev* d = dev_of(queue);
   if (!d) return FB(vkQueueSubmit)(queue, n, s, fence);
   return submit_mirrored(d, &VkFns::vkQueueSubmit, x_VkSubmitInfo, queue, n, s, fence);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueueBindSparse(VkQueue queue, uint32_t n, const VkBindSparseInfo* s,
+                                                     VkFence fence) {
+  Dev* d = dev_of(queue);
+  if (!d) return FB(vkQueueBindSparse)(queue, n, s, fence);
+  return submit_mirrored(d, &VkFns::vkQueueBindSparse, x_VkBindSparseInfo, queue, n, s, fence);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueueSubmit2(VkQueue queue, uint32_t n, const VkSubmitInfo2* s, VkFence fence) {
@@ -444,7 +592,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueueSubmit2KHR(VkQueue queue, uint32_t n, 
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkWaitForFences(VkDevice device, uint32_t n, const VkFence* f, VkBool32 all,
-                                                   uint64_t timeout) {
+                                                   uint64_t timeout) try {
   Dev* d = dev_of(device);
   if (!d) return FB(vkWaitForFences)(device, n, f, all, timeout);
   WaitBudget budget{timeout};
@@ -454,6 +602,8 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkWaitForFences(VkDevice device, uint32_t n, 
   return wait_mirrored(d->n, n, all != VK_FALSE, budget, [&](int g, uint32_t first, uint32_t count, uint64_t ns) {
     return d->fn[g].vkWaitForFences(d->dev[g], count, handles[g] + first, all, ns);
   });
+} catch (const std::bad_alloc&) {
+  return VK_ERROR_OUT_OF_HOST_MEMORY;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetFenceStatus(VkDevice device, VkFence fence) {
@@ -509,46 +659,97 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkSignalSemaphoreKHR(VkDevice device, const V
   return signal_semaphore(d, &VkFns::vkSignalSemaphoreKHR, info);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo* ci,
+                                                    const VkAllocationCallbacks* a, VkDeviceMemory* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkAllocateMemory)(device, ci, a, out);
+  for (int g = 1; g < d->n; ++g) {
+    if (ci->memoryTypeIndex >= d->mt_map[g].size() || d->mt_map[g][ci->memoryTypeIndex] == UINT32_MAX) {
+      *out = VK_NULL_HANDLE;
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+  }
+  return create_group(d, ci, a, out, &VkFns::vkAllocateMemory, &VkFns::vkFreeMemory, x_VkMemoryAllocateInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateBuffer(VkDevice device, const VkBufferCreateInfo* ci,
+                                                  const VkAllocationCallbacks* a, VkBuffer* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkCreateBuffer)(device, ci, a, out);
+  return create_group(d, ci, a, out, &VkFns::vkCreateBuffer, &VkFns::vkDestroyBuffer, x_VkBufferCreateInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateImage(VkDevice device, const VkImageCreateInfo* ci,
+                                                 const VkAllocationCallbacks* a, VkImage* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkCreateImage)(device, ci, a, out);
+  return create_group(d, ci, a, out, &VkFns::vkCreateImage, &VkFns::vkDestroyImage, x_VkImageCreateInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo* ci,
+                                                     const VkAllocationCallbacks* a, VkQueryPool* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkCreateQueryPool)(device, ci, a, out);
+  return create_group(d, ci, a, out, &VkFns::vkCreateQueryPool, &VkFns::vkDestroyQueryPool, x_VkQueryPoolCreateInfo);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkMapMemory(VkDevice device, VkDeviceMemory mem, VkDeviceSize off, VkDeviceSize size,
                                                VkMemoryMapFlags flags, void** pp) {
   Dev* d = dev_of(device);
-  if (!d) return FB(vkMapMemory)(device, mem, off, size,
-                                                                                            flags, pp);
+  if (!d) return FB(vkMapMemory)(device, mem, off, size, flags, pp);
   VkResult r = d->fn[0].vkMapMemory(device, mem, off, size, flags, pp);
-  if (r != VK_SUCCESS || !d->mirror) return r;
-  map_twins(d, mem, off, size, *pp);
-  return r;
+  return r == VK_SUCCESS ? map_twins(d, mem, off, size, pp) : r;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkMapMemory2(VkDevice device, const VkMemoryMapInfo* info, void** pp) {
   Dev* d = dev_of(device);
   if (!d) return FB(vkMapMemory2)(device, info, pp);
   VkResult r = d->fn[0].vkMapMemory2(device, info, pp);
-  if (r != VK_SUCCESS || !d->mirror) return r;
-  map_twins(d, info->memory, info->offset, info->size, *pp);
-  return r;
+  return r == VK_SUCCESS ? map_twins(d, info->memory, info->offset, info->size, pp) : r;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkMapMemory2KHR(VkDevice device, const VkMemoryMapInfo* info, void** pp) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkMapMemory2KHR)(device, info, pp);
+  VkResult r = d->fn[0].vkMapMemory2KHR(device, info, pp);
+  return r == VK_SUCCESS ? map_twins(d, info->memory, info->offset, info->size, pp) : r;
 }
 
 VKAPI_ATTR void VKAPI_CALL Vyr_vkUnmapMemory(VkDevice device, VkDeviceMemory mem) {
   Dev* d = dev_of(device);
   if (!d) return FB(vkUnmapMemory)(device, mem);
-  if (d->mirror) unmap_twins(d, mem, true);
+  unmap_twins(d, mem, true);
   d->fn[0].vkUnmapMemory(device, mem);
+}
+
+static VkResult unmap_memory2(Dev* d, PFN_vkUnmapMemory2 fn, const VkMemoryUnmapInfo* info) {
+  // A failed unmap leaves the original mapping intact on the primary.
+  {
+    std::lock_guard lk(d->mem_mu);
+    auto it = d->mapped.find(info->memory);
+    if (it != d->mapped.end() && it->second.coherent) copy_to_twins(d, it->second, 0, it->second.size);
+  }
+  VkResult r = fn(d->dev[0], info);
+  if (r == VK_SUCCESS) unmap_twins(d, info->memory, false);
+  return r;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkUnmapMemory2(VkDevice device, const VkMemoryUnmapInfo* info) {
   Dev* d = dev_of(device);
   if (!d) return FB(vkUnmapMemory2)(device, info);
-  if (d->mirror) unmap_twins(d, info->memory, true);
-  return d->fn[0].vkUnmapMemory2(device, info);
+  return unmap_memory2(d, d->fn[0].vkUnmapMemory2, info);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkUnmapMemory2KHR(VkDevice device, const VkMemoryUnmapInfo* info) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkUnmapMemory2KHR)(device, info);
+  return unmap_memory2(d, d->fn[0].vkUnmapMemory2KHR, info);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkFlushMappedMemoryRanges(VkDevice device, uint32_t n,
                                                              const VkMappedMemoryRange* r) {
   Dev* d = dev_of(device);
-  if (!d)
-    return FB(vkFlushMappedMemoryRanges)(
-        device, n, r);
+  if (!d) return FB(vkFlushMappedMemoryRanges)(device, n, r);
   VkResult res = d->fn[0].vkFlushMappedMemoryRanges(device, n, r);
   if (res != VK_SUCCESS || !d->mirror) return res;
   std::lock_guard lk(d->mem_mu);
@@ -558,8 +759,10 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkFlushMappedMemoryRanges(VkDevice device, ui
     MappedRange& m = it->second;
     VkDeviceSize off = r[i].offset >= m.offset ? r[i].offset - m.offset : 0;
     copy_to_twins(d, m, off, r[i].size == VK_WHOLE_SIZE ? m.size : r[i].size);
-    for (int g = 1; g < d->n; ++g)
-      if (m.pg[g]) flush_twin(d, g, r[i].memory, r[i].offset, r[i].size);
+    for (int g = 1; g < d->n; ++g) {
+      VkResult rg = flush_twin(d, g, r[i].memory, r[i].offset, r[i].size);
+      if (rg != VK_SUCCESS) return rg;
+    }
   }
   return res;
 }
@@ -577,8 +780,8 @@ VKAPI_ATTR void VKAPI_CALL Vyr_vkFreeMemory(VkDevice device, VkDeviceMemory mem,
     d->erase(HT_VkDeviceMemory, reinterpret_cast<uint64_t>(mem));
   }
   {
-    std::lock_guard lk(g_meminfo_mu);
-    g_meminfo.erase(mem);
+    std::lock_guard lk(d->mem_mu);
+    d->allocations.erase(mem);
   }
   d->fn[0].vkFreeMemory(device, mem, a);
 }
@@ -614,7 +817,7 @@ VKAPI_ATTR void VKAPI_CALL Vyr_vkGetImageMemoryRequirements(VkDevice device, VkI
 #define VYR_REQ2(NAME, INFO_T, XFN)                                                                         \
   VKAPI_ATTR void VKAPI_CALL Vyr_##NAME(VkDevice device, const INFO_T* info, VkMemoryRequirements2* r) {    \
     Dev* d = dev_of(device);                                                                                \
-    if (!d) return reinterpret_cast<PFN_##NAME>(GetProcAddress(g_vk_real, #NAME))(device, info, r);        \
+    if (!d) return FB(NAME)(device, info, r);                                                                \
     d->fn[0].NAME(device, info, r);                                                                         \
     if (!d->mirror) return;                                                                                 \
     ArenaScope as;                                                                                          \
@@ -630,6 +833,10 @@ VYR_REQ2(vkGetBufferMemoryRequirements2, VkBufferMemoryRequirementsInfo2, x_VkBu
 VYR_REQ2(vkGetImageMemoryRequirements2, VkImageMemoryRequirementsInfo2, x_VkImageMemoryRequirementsInfo2)
 VYR_REQ2(vkGetDeviceBufferMemoryRequirements, VkDeviceBufferMemoryRequirements, x_VkDeviceBufferMemoryRequirements)
 VYR_REQ2(vkGetDeviceImageMemoryRequirements, VkDeviceImageMemoryRequirements, x_VkDeviceImageMemoryRequirements)
+VYR_REQ2(vkGetBufferMemoryRequirements2KHR, VkBufferMemoryRequirementsInfo2, x_VkBufferMemoryRequirementsInfo2)
+VYR_REQ2(vkGetImageMemoryRequirements2KHR, VkImageMemoryRequirementsInfo2, x_VkImageMemoryRequirementsInfo2)
+VYR_REQ2(vkGetDeviceBufferMemoryRequirementsKHR, VkDeviceBufferMemoryRequirements, x_VkDeviceBufferMemoryRequirements)
+VYR_REQ2(vkGetDeviceImageMemoryRequirementsKHR, VkDeviceImageMemoryRequirements, x_VkDeviceImageMemoryRequirements)
 #undef VYR_REQ2
 
 // --- swapchains: presented by GPU0; each other GPU renders into twin images ---
@@ -637,48 +844,95 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateSwapchainKHR(VkDevice device, const V
                                                         const VkAllocationCallbacks* a, VkSwapchainKHR* sc) {
   Dev* d = dev_of(device);
   if (!d) return FB(vkCreateSwapchainKHR)(device, ci, a, sc);
+  Dev::Swapchain state;
+  state.ci = *ci;
+  state.ci.pNext = nullptr;
+  state.ci.pQueueFamilyIndices = nullptr;
+  try {
+    if (ci->imageSharingMode == VK_SHARING_MODE_CONCURRENT)
+      state.families.assign(ci->pQueueFamilyIndices, ci->pQueueFamilyIndices + ci->queueFamilyIndexCount);
+  } catch (const std::bad_alloc&) {
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+  }
   VkResult r = d->fn[0].vkCreateSwapchainKHR(device, ci, a, sc);
-  if (r == VK_SUCCESS && d->mirror) {
+  if (r != VK_SUCCESS) return r;
+  try {
     std::lock_guard lk(d->sc_mu);
-    VkSwapchainCreateInfoKHR c = *ci;
-    c.pNext = nullptr;
-    c.pQueueFamilyIndices = nullptr;
-    c.queueFamilyIndexCount = 0;
-    d->swapchains[*sc] = c;
+    d->swapchains.emplace(*sc, std::move(state));
+  } catch (const std::bad_alloc&) {
+    d->fn[0].vkDestroySwapchainKHR(device, *sc, a);
+    *sc = VK_NULL_HANDLE;
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
   }
   return r;
 }
 
-static void destroy_swap_twins(Dev* d, VkSwapchainKHR sc) {
-  std::vector<Dev::SwapTwin> tw;
-  {
-    std::lock_guard lk(d->sc_mu);
-    auto it = d->swap_twins.find(sc);
-    if (it != d->swap_twins.end()) {
-      tw = std::move(it->second);
-      d->swap_twins.erase(it);
-    }
-    d->swapchains.erase(sc);
+static void destroy_swap_image(Dev* d, Dev::SwapTwin& t) {
+  d->erase(HT_VkImage, reinterpret_cast<uint64_t>(t.img[0]));
+  for (int g = 1; g < d->n; ++g) {
+    if (t.img[g]) d->fn[g].vkDestroyImage(d->dev[g], t.img[g], nullptr);
+    if (t.mem[g]) d->fn[g].vkFreeMemory(d->dev[g], t.mem[g], nullptr);
   }
-  for (auto& t : tw)
-    for (int g = 1; g < d->n; ++g) {
-      if (t.img[g]) d->fn[g].vkDestroyImage(d->dev[g], t.img[g], nullptr);
-      if (t.mem[g]) d->fn[g].vkFreeMemory(d->dev[g], t.mem[g], nullptr);
-    }
 }
 
 VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR sc, const VkAllocationCallbacks* a) {
   Dev* d = dev_of(device);
   if (!d) return FB(vkDestroySwapchainKHR)(device, sc, a);
-  if (d->mirror && sc) {
-    uint32_t n = 0;
-    d->fn[0].vkGetSwapchainImagesKHR(device, sc, &n, nullptr);
-    std::vector<VkImage> imgs(n);
-    if (n) d->fn[0].vkGetSwapchainImagesKHR(device, sc, &n, imgs.data());
-    for (auto i : imgs) d->erase(HT_VkImage, reinterpret_cast<uint64_t>(i));
-    destroy_swap_twins(d, sc);
+  std::vector<Dev::SwapTwin> images;
+  {
+    std::lock_guard lk(d->sc_mu);
+    auto it = d->swapchains.find(sc);
+    if (it != d->swapchains.end()) {
+      images = std::move(it->second.images);
+      d->swapchains.erase(it);
+    }
   }
+  // The original handles are retained even if enumeration later fails.
+  for (auto& t : images) destroy_swap_image(d, t);
   d->fn[0].vkDestroySwapchainKHR(device, sc, a);
+}
+
+static VkResult create_swap_image(Dev* d, int g, const Dev::Swapchain& state, Dev::SwapTwin& t) {
+  const auto& ci = state.ci;
+  VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  if (ci.flags & VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR) ic.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+  ic.imageType = VK_IMAGE_TYPE_2D;
+  ic.format = ci.imageFormat;
+  ic.extent = {ci.imageExtent.width, ci.imageExtent.height, 1};
+  ic.mipLevels = 1;
+  ic.arrayLayers = ci.imageArrayLayers;
+  ic.samples = VK_SAMPLE_COUNT_1_BIT;
+  ic.tiling = VK_IMAGE_TILING_OPTIMAL;
+  ic.usage = ci.imageUsage;
+  ic.sharingMode = ci.imageSharingMode;
+  ic.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  ArenaScope as;
+  Ctx c{d, g, &arena()};
+  ic.queueFamilyIndexCount = uint32_t(state.families.size());
+  ic.pQueueFamilyIndices = state.families.data();
+  c.sharing(ic.sharingMode, ic.queueFamilyIndexCount, ic.pQueueFamilyIndices);
+  VkImage image = VK_NULL_HANDLE;
+  VkResult r = d->fn[g].vkCreateImage(d->dev[g], &ic, nullptr, &image);
+  if (r != VK_SUCCESS) return r;
+  t.img[g] = image;
+  VkMemoryRequirements mr{};
+  d->fn[g].vkGetImageMemoryRequirements(d->dev[g], image, &mr);
+  uint32_t type = UINT32_MAX;
+  for (uint32_t k = 0; k < d->mt_flags_g[g].size(); ++k) {
+    if (!(mr.memoryTypeBits & (1u << k))) continue;
+    if (type == UINT32_MAX) type = k;
+    if (d->mt_flags_g[g][k] & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
+      type = k;
+      break;
+    }
+  }
+  if (type == UINT32_MAX) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, mr.size, type};
+  VkDeviceMemory memory = VK_NULL_HANDLE;
+  r = d->fn[g].vkAllocateMemory(d->dev[g], &ai, nullptr, &memory);
+  if (r != VK_SUCCESS) return r;
+  t.mem[g] = memory;
+  return d->fn[g].vkBindImageMemory(d->dev[g], image, memory, 0);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetSwapchainImagesKHR(VkDevice device, VkSwapchainKHR sc, uint32_t* n,
@@ -686,60 +940,65 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetSwapchainImagesKHR(VkDevice device, VkSw
   Dev* d = dev_of(device);
   if (!d) return FB(vkGetSwapchainImagesKHR)(device, sc, n, images);
   VkResult r = d->fn[0].vkGetSwapchainImagesKHR(device, sc, n, images);
-  if (r < 0 || !images || !d->mirror) return r;
+  if (r < 0 || !images || !*n) return r;
   std::lock_guard lk(d->sc_mu);
-  auto ci = d->swapchains.find(sc);
-  if (ci == d->swapchains.end()) return r;
-  auto& tw = d->swap_twins[sc];
-  if (tw.size() >= *n) return r;
-  for (uint32_t i = uint32_t(tw.size()); i < *n; ++i) {
-    Dev::SwapTwin t{};
-    for (int g = 1; g < d->n; ++g) {
-      VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-      if (ci->second.flags & VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR) ic.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
-      ic.imageType = VK_IMAGE_TYPE_2D;
-      ic.format = ci->second.imageFormat;
-      ic.extent = {ci->second.imageExtent.width, ci->second.imageExtent.height, 1};
-      ic.mipLevels = 1;
-      ic.arrayLayers = ci->second.imageArrayLayers;
-      ic.samples = VK_SAMPLE_COUNT_1_BIT;
-      ic.tiling = VK_IMAGE_TILING_OPTIMAL;
-      ic.usage = ci->second.imageUsage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-      ic.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-      ic.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-      if (d->fn[g].vkCreateImage(d->dev[g], &ic, nullptr, &t.img[g]) != VK_SUCCESS) continue;
-      VkMemoryRequirements mr{};
-      d->fn[g].vkGetImageMemoryRequirements(d->dev[g], t.img[g], &mr);
-      uint32_t type = UINT32_MAX;
-      for (uint32_t k = 0; k < 32 && type == UINT32_MAX; ++k)
-        if ((mr.memoryTypeBits >> k & 1) && (d->mt_flags_g[g][k] & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) type = k;
-      VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, mr.size, type};
-      if (type == UINT32_MAX || d->fn[g].vkAllocateMemory(d->dev[g], &ai, nullptr, &t.mem[g]) != VK_SUCCESS ||
-          d->fn[g].vkBindImageMemory(d->dev[g], t.img[g], t.mem[g], 0) != VK_SUCCESS) {
-        vlog("swapchain twin image on GPU%d failed", g);
-        continue;
+  auto it = d->swapchains.find(sc);
+  if (it == d->swapchains.end()) return r;
+  auto& state = it->second;
+  auto& tw = state.images;
+  const size_t previous = tw.size();
+  if (previous >= *n) return r;
+  VkResult result = VK_SUCCESS;
+  try {
+    tw.reserve(*n);
+    while (tw.size() < *n && result == VK_SUCCESS) {
+      auto& t = tw.emplace_back();
+      t.img[0] = images[tw.size() - 1];
+      for (int g = 1; g < d->n; ++g) {
+        result = create_swap_image(d, g, state, t);
+        if (result != VK_SUCCESS) {
+          vlog("swapchain image %zu failed on GPU%d: %d", tw.size() - 1, g, result);
+          break;
+        }
+        d->put(HT_VkImage, g, reinterpret_cast<uint64_t>(t.img[0]), reinterpret_cast<uint64_t>(t.img[g]));
       }
-      d->put(HT_VkImage, g, reinterpret_cast<uint64_t>(images[i]), reinterpret_cast<uint64_t>(t.img[g]));
     }
-    tw.push_back(t);
+  } catch (const std::bad_alloc&) {
+    result = VK_ERROR_OUT_OF_HOST_MEMORY;
+  }
+  if (result != VK_SUCCESS) {
+    // Preserve images already returned by a successful partial enumeration.
+    while (tw.size() > previous) {
+      destroy_swap_image(d, tw.back());
+      tw.pop_back();
+    }
+    return result;
   }
   vlog("swapchain: %u images, twin images created on the other GPU(s)", *n);
-  return r;
+  return r;  // including VK_INCOMPLETE for a short application array
 }
 
 // Signals the twins of the acquire semaphore/fence with an empty submission:
 // the presentation engine signals only GPU0's objects.
-static void signal_twins(Dev* d, VkSemaphore sem, VkFence fence) {
-  if (!sem && !fence) return;
+static VkResult signal_twins(Dev* d, VkSemaphore sem, VkFence fence, VkResult acquired) {
+  if ((acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) || !d->mirror) return acquired;
   for (int g = 1; g < d->n; ++g) {
-    if (!d->any_queue[g]) continue;
     Ctx c{d, g, &arena()};
+    VkQueue q = d->acquire_queue[g];
     VkSemaphore s = c.h(sem);
+    VkFence f = c.h(fence);
+    if (!q || c.missing) return VK_ERROR_DEVICE_LOST;
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.signalSemaphoreCount = s ? 1 : 0;
     si.pSignalSemaphores = &s;
-    d->fn[g].vkQueueSubmit(d->any_queue[g], 1, &si, c.h(fence));
+    auto lock = d->lock_queue(g, q);
+    VkResult r = d->fn[g].vkQueueSubmit(q, 1, &si, f);
+    if (r != VK_SUCCESS) {
+      vlog("acquire signal failed on GPU%d after primary acquisition: %d", g, r);
+      return VK_ERROR_DEVICE_LOST;
+    }
   }
+  return acquired;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkAcquireNextImageKHR(VkDevice device, VkSwapchainKHR sc, uint64_t timeout,
@@ -747,8 +1006,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkAcquireNextImageKHR(VkDevice device, VkSwap
   Dev* d = dev_of(device);
   if (!d) return FB(vkAcquireNextImageKHR)(device, sc, timeout, sem, fence, idx);
   VkResult r = d->fn[0].vkAcquireNextImageKHR(device, sc, timeout, sem, fence, idx);
-  if ((r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) && d->mirror) signal_twins(d, sem, fence);
-  return r;
+  return signal_twins(d, sem, fence, r);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR* info,
@@ -756,29 +1014,45 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkAcquireNextImage2KHR(VkDevice device, const
   Dev* d = dev_of(device);
   if (!d) return FB(vkAcquireNextImage2KHR)(device, info, idx);
   VkResult r = d->fn[0].vkAcquireNextImage2KHR(device, info, idx);
-  if ((r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) && d->mirror) signal_twins(d, info->semaphore, info->fence);
-  return r;
+  return signal_twins(d, info->semaphore, info->fence, r);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* info) {
   Dev* d = dev_of(queue);
   if (!d) return FB(vkQueuePresentKHR)(queue, info);
-  VkResult r = d->fn[0].vkQueuePresentKHR(queue, info);
-  if (!d->mirror || !info->waitSemaphoreCount) return r;
-  // Consume the twins of the wait semaphores so they can be signalled again.
+  if (!info->waitSemaphoreCount) return d->fn[0].vkQueuePresentKHR(queue, info);
   ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkQueue qg = c.h(queue);
-    if (!qg) continue;
+  VkQueue queues[kMaxGpus]{};
+  VkSubmitInfo waits[kMaxGpus]{};
+  try {
     uint32_t n = info->waitSemaphoreCount;
-    auto* stages = c.alloc<VkPipelineStageFlags>(n);
-    for (uint32_t i = 0; i < n; ++i) stages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    si.waitSemaphoreCount = n;
-    si.pWaitSemaphores = c.harr(info->pWaitSemaphores, n);
-    si.pWaitDstStageMask = stages;
-    d->fn[g].vkQueueSubmit(qg, 1, &si, VK_NULL_HANDLE);
+    auto* stages = static_cast<VkPipelineStageFlags*>(arena().get(sizeof(VkPipelineStageFlags) * size_t(n)));
+    std::fill_n(stages, n, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    for (int g = 1; g < d->n; ++g) {
+      Ctx c{d, g, &arena()};
+      queues[g] = c.h(queue);
+      auto& si = waits[g];
+      si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+      si.waitSemaphoreCount = n;
+      si.pWaitSemaphores = c.harr(info->pWaitSemaphores, n);
+      si.pWaitDstStageMask = stages;
+      if (c.missing) return VK_ERROR_DEVICE_LOST;
+    }
+  } catch (const std::bad_alloc&) {
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+  }
+  VkResult r = d->fn[0].vkQueuePresentKHR(queue, info);
+  // WSI rejection (including an out-of-date surface) still enqueues the
+  // waits. A present that failed to enqueue must leave semaphores intact.
+  if (r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_DEVICE_LOST)
+    return r;
+  for (int g = 1; g < d->n; ++g) {
+    auto lock = d->lock_queue(g, queues[g]);
+    VkResult rg = d->fn[g].vkQueueSubmit(queues[g], 1, &waits[g], VK_NULL_HANDLE);
+    if (rg != VK_SUCCESS) {
+      vlog("present semaphore wait failed on GPU%d: %d", g, rg);
+      return VK_ERROR_DEVICE_LOST;
+    }
   }
   return r;
 }

@@ -22,6 +22,7 @@
 #include <wrl/client.h>
 
 #include "vk_mirror.h"
+#include "vk_queues.h"
 
 #include <algorithm>
 #include <cstdarg>
@@ -515,7 +516,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkEnumerateDeviceExtensionProperties(VkPhysic
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo* ci,
-                                                  const VkAllocationCallbacks* alloc, VkDevice* dev) {
+                                                  const VkAllocationCallbacks* alloc, VkDevice* dev) try {
   auto create = real<PFN_vkCreateDevice>("vkCreateDevice");
   VkResult r = create(pd, ci, alloc, dev);
   if (r != VK_SUCCESS || !is_virtual(pd)) return r;
@@ -528,35 +529,45 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkD
     qfp(p, &n, v.data());
     return v;
   };
+  // A broadcast device must have the complete set of requested queues on
+  // every member. Keep new devices private until registration succeeds.
+  struct PendingDevice {
+    VkDevice* out;
+    const VkAllocationCallbacks* allocator;
+    State::DeviceInfo info;
+    bool committed = false;
+    ~PendingDevice() {
+      if (committed) return;
+      if (info.mirror) {
+        vyrvk::unregister_dev(info.mirror);
+        delete info.mirror;
+      }
+      auto destroy = real<PFN_vkDestroyDevice>("vkDestroyDevice");
+      for (auto shadow : info.shadows) destroy(shadow, allocator);
+      destroy(*out, allocator);
+      *out = VK_NULL_HANDLE;
+    }
+  } pending{dev, alloc};
   const auto fam0 = families(pd);
-  constexpr VkQueueFlags kKinds = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
-  State::DeviceInfo info;
+  auto& info = pending.info;
+  info.shadows.reserve(kMaxGpus);
   std::vector<VkPhysicalDevice> shadow_pd;
   std::vector<std::vector<uint32_t>> shadow_qf;
+  std::vector<VkQueue> acquire_queues;
   for (auto o : others()) {
-    // Queue families are matched by capability: the indices differ per GPU.
     const auto fam = families(o);
-    std::map<uint32_t, uint32_t> want;  // member family -> queue count
-    bool ok = true;
-    for (uint32_t i = 0; i < ci->queueCreateInfoCount && ok; ++i) {
-      const auto& q = ci->pQueueCreateInfos[i];
-      VkQueueFlags need = fam0[q.queueFamilyIndex].queueFlags & kKinds;
-      if (need & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) need &= ~VK_QUEUE_TRANSFER_BIT;  // implied
-      int best = -1;
-      for (uint32_t f = 0; f < fam.size(); ++f) {
-        VkQueueFlags have = fam[f].queueFlags & kKinds;
-        if (fam[f].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) have |= VK_QUEUE_TRANSFER_BIT;
-        if ((have & need) != need) continue;
-        if (best < 0 || (have == (need | VK_QUEUE_TRANSFER_BIT) || have == need)) best = int(f);
-        if (have == need || have == (need | VK_QUEUE_TRANSFER_BIT)) break;
-      }
-      if (best < 0) ok = false;
-      else want[best] = std::min(std::max(want[best], q.queueCount), fam[best].queueCount);
+    auto qmap = vyrvk::match_families(fam0, fam, *ci);
+    if (qmap.empty()) {
+      vlog("no compatible, independent queues on a member GPU");
+      if (mirror_mode()) return VK_ERROR_FEATURE_NOT_PRESENT;
+      continue;
     }
-    std::vector<VkDeviceQueueCreateInfo> qci;
-    static const float prio[64] = {};
-    for (auto& [f, n] : want)
-      qci.push_back({VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, f, std::min<uint32_t>(n, 64), prio});
+    std::vector<VkDeviceQueueCreateInfo> qci(ci->pQueueCreateInfos,
+                                             ci->pQueueCreateInfos + ci->queueCreateInfoCount);
+    for (auto& q : qci) {
+      q.pNext = nullptr;
+      q.queueFamilyIndex = qmap[q.queueFamilyIndex];
+    }
     // Only the feature structs travel to the shadow device: other structs of
     // the chain can name GPU0 objects (e.g. VkDeviceGroupDeviceCreateInfo).
     std::vector<std::vector<char>> chain;
@@ -577,30 +588,39 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkD
     sci.queueCreateInfoCount = uint32_t(qci.size());
     sci.pQueueCreateInfos = qci.data();
     VkDevice sd = VK_NULL_HANDLE;
-    VkResult sr = ok ? create(o, &sci, alloc, &sd) : VK_ERROR_FEATURE_NOT_PRESENT;
-    if (sr == VK_SUCCESS) {
-      info.shadows.push_back(sd);
-      shadow_pd.push_back(o);
-      // GPU0 family -> member family, for every family (command pools may name any).
-      std::vector<uint32_t> qmap(fam0.size(), 0);
-      for (uint32_t f0 = 0; f0 < fam0.size(); ++f0) {
-        VkQueueFlags need = fam0[f0].queueFlags & kKinds;
-        uint32_t best = 0;
-        bool found = false;
-        for (uint32_t f = 0; f < fam.size() && !found; ++f)
-          if ((fam[f].queueFlags & kKinds) == need) best = f, found = true;
-        for (uint32_t f = 0; f < fam.size() && !found; ++f)
-          if (((fam[f].queueFlags & kKinds) & need) == need) best = f, found = true;
-        qmap[f0] = best;
-      }
-      for (auto& [f, n] : want) (void)n;
-      shadow_qf.push_back(qmap);
-    } else {
-      vlog("shadow device on a member GPU failed (VkResult %d): that GPU is not used", sr);
+    VkResult sr = create(o, &sci, alloc, &sd);
+    if (sr != VK_SUCCESS) {
+      vlog("shadow device creation failed on a member GPU (VkResult %d)", sr);
+      if (mirror_mode()) return sr;
+      continue;
     }
+    info.shadows.push_back(sd);
+    shadow_pd.push_back(o);
+    shadow_qf.push_back(std::move(qmap));
+    // Acquisition may precede the application's first queue lookup.
+    VkQueue acquire = VK_NULL_HANDLE;
+    if (mirror_mode()) {
+      for (const auto& q : qci) {
+        constexpr VkQueueFlags submit = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+        if ((q.flags & VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT) || !(fam[q.queueFamilyIndex].queueFlags & submit))
+          continue;
+        if (q.flags) {
+          VkDeviceQueueInfo2 qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2, nullptr, q.flags, q.queueFamilyIndex, 0};
+          auto get_queue = real<PFN_vkGetDeviceQueue2>("vkGetDeviceQueue2");
+          if (!get_queue) return VK_ERROR_INITIALIZATION_FAILED;
+          get_queue(sd, &qi, &acquire);
+        } else {
+          real<PFN_vkGetDeviceQueue>("vkGetDeviceQueue")(sd, q.queueFamilyIndex, 0, &acquire);
+        }
+        if (!acquire) return VK_ERROR_INITIALIZATION_FAILED;
+        break;
+      }
+    }
+    acquire_queues.push_back(acquire);
   }
   if (mirror_mode() && !info.shadows.empty()) {
     auto* d = new vyrvk::Dev();
+    info.mirror = d;
     d->n = 1 + int(info.shadows.size());
     d->mirror = true;
     d->dev[0] = *dev;
@@ -614,8 +634,8 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkD
       if (g) {
         d->dev[g] = info.shadows[g - 1];
         d->pd[g] = shadow_pd[g - 1];
-        d->qf_map[g] = shadow_qf[g - 1];
-        for (auto& q : families(d->pd[g])) d->qf_count[g].push_back(q.queueCount);
+        d->qf_map[g] = std::move(shadow_qf[g - 1]);
+        d->acquire_queue[g] = acquire_queues[g - 1];
         VkPhysicalDeviceMemoryProperties mg{};
         memprops(d->pd[g], &mg);
         for (uint32_t i = 0; i < mg.memoryTypeCount; ++i) d->mt_flags_g[g].push_back(mg.memoryTypes[i].propertyFlags);
@@ -640,8 +660,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkD
       d->fn[g].vkGetDeviceQueue = real<PFN_vkGetDeviceQueue>("vkGetDeviceQueue");
       d->fn[g].vkGetDeviceQueue2 = real<PFN_vkGetDeviceQueue2>("vkGetDeviceQueue2");
     }
-    vyrvk::register_dev(d);
-    info.mirror = d;
+    if (!vyrvk::register_dev(d)) return VK_ERROR_INITIALIZATION_FAILED;
   }
   vlog("vkCreateDevice on %s: application device on GPU0, %zu shadow device(s) on the other GPU(s); %s",
        kVirtualName, info.shadows.size(),
@@ -650,7 +669,10 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkD
   auto& s = st();
   std::lock_guard lk(s.mu);
   s.devices[*dev] = std::move(info);
+  pending.committed = true;
   return VK_SUCCESS;
+} catch (const std::bad_alloc&) {
+  return VK_ERROR_OUT_OF_HOST_MEMORY;
 }
 
 VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyDevice(VkDevice dev, const VkAllocationCallbacks* alloc) {
@@ -661,7 +683,7 @@ VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyDevice(VkDevice dev, const VkAllocationC
     std::lock_guard lk(s.mu);
     auto it = s.devices.find(dev);
     if (it != s.devices.end()) {
-      shadows = it->second.shadows;
+      shadows = std::move(it->second.shadows);
       mirror = it->second.mirror;
       s.devices.erase(it);
     }
@@ -674,7 +696,7 @@ VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroyDevice(VkDevice dev, const VkAllocationC
   for (auto sd : shadows) {
     auto wait = reinterpret_cast<PFN_vkDeviceWaitIdle>(gdpa(sd, "vkDeviceWaitIdle"));
     auto destroy = reinterpret_cast<PFN_vkDestroyDevice>(gdpa(sd, "vkDestroyDevice"));
-    if (wait) wait(sd);
+    if (wait && wait(sd) != VK_SUCCESS) vlog("device wait failed during member teardown");
     if (destroy) destroy(sd, alloc);
   }
   real<PFN_vkDestroyDevice>("vkDestroyDevice")(dev, alloc);
@@ -716,7 +738,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Vyr_vkGetInstanceProcAddr(VkInstance in
   if (r && name && mirror_mode()) {
     int idx = -1;
     if (PFN_vkVoidFunction w = vyrvk::wrapped_fn(name, &idx)) {
-      vyrvk::g_fallback[idx] = reinterpret_cast<void*>(r);  // the loader's entry point, for non-virtual devices
+      vyrvk::g_fallback.set(idx, reinterpret_cast<void*>(r));
       return w;
     }
   }
@@ -754,7 +776,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
     missing += !vyr_vk_tramp_table[i];
   }
   for (int i = 0; i < vyrvk::kCommands; ++i)
-    vyrvk::g_fallback[i] = reinterpret_cast<void*>(GetProcAddress(g_real, vyrvk::kCommandNames[i]));
+    vyrvk::g_fallback.set(i, reinterpret_cast<void*>(GetProcAddress(g_real, vyrvk::kCommandNames[i])));
   vlog("Vulkan shim loaded into %ls (pid %lu)%s", exe, GetCurrentProcessId(),
        missing ? ", some loader exports missing" : "");
   return TRUE;

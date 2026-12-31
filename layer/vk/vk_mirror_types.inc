@@ -154,7 +154,7 @@ template <>
 constexpr HandleType handle_type<VkVideoSessionKHR>() { return HT_VkVideoSessionKHR; }
 template <>
 constexpr HandleType handle_type<VkVideoSessionParametersKHR>() { return HT_VkVideoSessionParametersKHR; }
-constexpr int kCommands = 589;
+constexpr int kCommands = 602;
 // Extensions requiring a command whose arguments cannot be translated (device addresses).
 inline const char* const kHiddenExtensions[] = {
   "VK_AMD_gpa_interface",
@@ -763,10 +763,23 @@ struct VkFns {
   PFN_vkCmdDispatchIndirect2KHR vkCmdDispatchIndirect2KHR;
   PFN_vkCreateAccelerationStructure2KHR vkCreateAccelerationStructure2KHR;
   PFN_vkCmdSetDispatchParametersARM vkCmdSetDispatchParametersARM;
+  PFN_vkBindBufferMemory2KHR vkBindBufferMemory2KHR;
+  PFN_vkBindImageMemory2KHR vkBindImageMemory2KHR;
+  PFN_vkGetBufferMemoryRequirements2KHR vkGetBufferMemoryRequirements2KHR;
+  PFN_vkGetImageMemoryRequirements2KHR vkGetImageMemoryRequirements2KHR;
+  PFN_vkGetDeviceBufferMemoryRequirementsKHR vkGetDeviceBufferMemoryRequirementsKHR;
+  PFN_vkGetDeviceImageMemoryRequirementsKHR vkGetDeviceImageMemoryRequirementsKHR;
   PFN_vkGetSemaphoreCounterValueKHR vkGetSemaphoreCounterValueKHR;
   PFN_vkWaitSemaphoresKHR vkWaitSemaphoresKHR;
   PFN_vkSignalSemaphoreKHR vkSignalSemaphoreKHR;
+  PFN_vkCmdSetEvent2KHR vkCmdSetEvent2KHR;
+  PFN_vkCmdResetEvent2KHR vkCmdResetEvent2KHR;
+  PFN_vkCmdWaitEvents2KHR vkCmdWaitEvents2KHR;
+  PFN_vkCmdPipelineBarrier2KHR vkCmdPipelineBarrier2KHR;
   PFN_vkQueueSubmit2KHR vkQueueSubmit2KHR;
+  PFN_vkCmdWriteTimestamp2KHR vkCmdWriteTimestamp2KHR;
+  PFN_vkMapMemory2KHR vkMapMemory2KHR;
+  PFN_vkUnmapMemory2KHR vkUnmapMemory2KHR;
 };
 inline void load_fns(VkFns& f, PFN_vkGetDeviceProcAddr gdpa, VkDevice d) {
   f.vkDestroyDevice = reinterpret_cast<PFN_vkDestroyDevice>(gdpa(d, "vkDestroyDevice"));
@@ -1354,8 +1367,21 @@ inline void load_fns(VkFns& f, PFN_vkGetDeviceProcAddr gdpa, VkDevice d) {
   f.vkCmdDispatchIndirect2KHR = reinterpret_cast<PFN_vkCmdDispatchIndirect2KHR>(gdpa(d, "vkCmdDispatchIndirect2KHR"));
   f.vkCreateAccelerationStructure2KHR = reinterpret_cast<PFN_vkCreateAccelerationStructure2KHR>(gdpa(d, "vkCreateAccelerationStructure2KHR"));
   f.vkCmdSetDispatchParametersARM = reinterpret_cast<PFN_vkCmdSetDispatchParametersARM>(gdpa(d, "vkCmdSetDispatchParametersARM"));
+  f.vkBindBufferMemory2KHR = reinterpret_cast<PFN_vkBindBufferMemory2KHR>(gdpa(d, "vkBindBufferMemory2KHR"));
+  f.vkBindImageMemory2KHR = reinterpret_cast<PFN_vkBindImageMemory2KHR>(gdpa(d, "vkBindImageMemory2KHR"));
+  f.vkGetBufferMemoryRequirements2KHR = reinterpret_cast<PFN_vkGetBufferMemoryRequirements2KHR>(gdpa(d, "vkGetBufferMemoryRequirements2KHR"));
+  f.vkGetImageMemoryRequirements2KHR = reinterpret_cast<PFN_vkGetImageMemoryRequirements2KHR>(gdpa(d, "vkGetImageMemoryRequirements2KHR"));
+  f.vkGetDeviceBufferMemoryRequirementsKHR = reinterpret_cast<PFN_vkGetDeviceBufferMemoryRequirementsKHR>(gdpa(d, "vkGetDeviceBufferMemoryRequirementsKHR"));
+  f.vkGetDeviceImageMemoryRequirementsKHR = reinterpret_cast<PFN_vkGetDeviceImageMemoryRequirementsKHR>(gdpa(d, "vkGetDeviceImageMemoryRequirementsKHR"));
   f.vkGetSemaphoreCounterValueKHR = reinterpret_cast<PFN_vkGetSemaphoreCounterValueKHR>(gdpa(d, "vkGetSemaphoreCounterValueKHR"));
   f.vkWaitSemaphoresKHR = reinterpret_cast<PFN_vkWaitSemaphoresKHR>(gdpa(d, "vkWaitSemaphoresKHR"));
   f.vkSignalSemaphoreKHR = reinterpret_cast<PFN_vkSignalSemaphoreKHR>(gdpa(d, "vkSignalSemaphoreKHR"));
+  f.vkCmdSetEvent2KHR = reinterpret_cast<PFN_vkCmdSetEvent2KHR>(gdpa(d, "vkCmdSetEvent2KHR"));
+  f.vkCmdResetEvent2KHR = reinterpret_cast<PFN_vkCmdResetEvent2KHR>(gdpa(d, "vkCmdResetEvent2KHR"));
+  f.vkCmdWaitEvents2KHR = reinterpret_cast<PFN_vkCmdWaitEvents2KHR>(gdpa(d, "vkCmdWaitEvents2KHR"));
+  f.vkCmdPipelineBarrier2KHR = reinterpret_cast<PFN_vkCmdPipelineBarrier2KHR>(gdpa(d, "vkCmdPipelineBarrier2KHR"));
   f.vkQueueSubmit2KHR = reinterpret_cast<PFN_vkQueueSubmit2KHR>(gdpa(d, "vkQueueSubmit2KHR"));
+  f.vkCmdWriteTimestamp2KHR = reinterpret_cast<PFN_vkCmdWriteTimestamp2KHR>(gdpa(d, "vkCmdWriteTimestamp2KHR"));
+  f.vkMapMemory2KHR = reinterpret_cast<PFN_vkMapMemory2KHR>(gdpa(d, "vkMapMemory2KHR"));
+  f.vkUnmapMemory2KHR = reinterpret_cast<PFN_vkUnmapMemory2KHR>(gdpa(d, "vkUnmapMemory2KHR"));
 }

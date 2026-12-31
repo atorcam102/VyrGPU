@@ -25,7 +25,6 @@
 "vkGetDisplayPlaneCapabilities2KHR",
 "vkGetDisplayPlaneCapabilitiesKHR",
 "vkGetDisplayPlaneSupportedDisplaysKHR",
-"vkGetEventStatus",
 "vkGetImageSparseMemoryRequirements",
 "vkGetImageSparseMemoryRequirements2",
 "vkGetImageSubresourceLayout",

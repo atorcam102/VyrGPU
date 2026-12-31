@@ -194,7 +194,7 @@ EXPORTS
   vkGetDisplayPlaneCapabilities2KHR=Vyr_vk_vkGetDisplayPlaneCapabilities2KHR
   vkGetDisplayPlaneCapabilitiesKHR=Vyr_vk_vkGetDisplayPlaneCapabilitiesKHR
   vkGetDisplayPlaneSupportedDisplaysKHR=Vyr_vk_vkGetDisplayPlaneSupportedDisplaysKHR
-  vkGetEventStatus=Vyr_vk_vkGetEventStatus
+  vkGetEventStatus=Vyr_vkGetEventStatus
   vkGetFenceStatus=Vyr_vkGetFenceStatus
   vkGetImageMemoryRequirements=Vyr_vkGetImageMemoryRequirements
   vkGetImageMemoryRequirements2=Vyr_vkGetImageMemoryRequirements2

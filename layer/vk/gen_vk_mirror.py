@@ -24,12 +24,27 @@ CORE = open(os.path.join(SDK, "Include", "vulkan", "vulkan_core.h"), encoding="u
 REG = ET.parse(os.path.join(SDK, "share", "vulkan", "registry", "vk.xml")).getroot()
 
 SYNC_COMMANDS = {"vkGetSemaphoreCounterValue", "vkWaitSemaphores", "vkSignalSemaphore", "vkQueueSubmit2"}
-CUSTOM = SYNC_COMMANDS | {name + "KHR" for name in SYNC_COMMANDS} | {
-    "vkDestroyDevice", "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkQueueSubmit",
-    "vkWaitForFences", "vkGetFenceStatus", "vkMapMemory", "vkMapMemory2", "vkUnmapMemory",
-    "vkUnmapMemory2", "vkFlushMappedMemoryRanges", "vkFreeMemory",
-    "vkGetBufferMemoryRequirements", "vkGetBufferMemoryRequirements2", "vkGetImageMemoryRequirements",
-    "vkGetImageMemoryRequirements2", "vkGetDeviceBufferMemoryRequirements", "vkGetDeviceImageMemoryRequirements",
+SYNC_ALIASES = SYNC_COMMANDS | {
+    "vkCmdSetEvent2", "vkCmdResetEvent2", "vkCmdWaitEvents2", "vkCmdPipelineBarrier2", "vkCmdWriteTimestamp2",
+}
+MEMORY_COMMANDS = {
+    "vkMapMemory2", "vkUnmapMemory2", "vkGetBufferMemoryRequirements2", "vkGetImageMemoryRequirements2",
+    "vkGetDeviceBufferMemoryRequirements", "vkGetDeviceImageMemoryRequirements",
+}
+ALIASES = SYNC_ALIASES | MEMORY_COMMANDS | {"vkBindBufferMemory2", "vkBindImageMemory2"}
+SYNC_RESULTS = {
+    "vkQueueWaitIdle", "vkDeviceWaitIdle", "vkResetFences", "vkSetEvent", "vkResetEvent",
+    "vkBeginCommandBuffer", "vkEndCommandBuffer", "vkResetCommandBuffer", "vkResetCommandPool",
+    "vkBindBufferMemory", "vkBindImageMemory", "vkBindBufferMemory2", "vkBindImageMemory2",
+    "vkBindBufferMemory2KHR", "vkBindImageMemory2KHR", "vkInvalidateMappedMemoryRanges",
+}
+CUSTOM = SYNC_COMMANDS | MEMORY_COMMANDS | {name + "KHR" for name in SYNC_COMMANDS | MEMORY_COMMANDS} | {
+    "vkCreateFence", "vkCreateEvent", "vkGetEventStatus", "vkCreateSemaphore",
+    "vkCreateCommandPool", "vkAllocateCommandBuffers", "vkAllocateMemory", "vkCreateBuffer", "vkCreateImage",
+    "vkCreateQueryPool",
+    "vkDestroyDevice", "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkQueueSubmit", "vkQueueBindSparse",
+    "vkWaitForFences", "vkGetFenceStatus", "vkMapMemory", "vkUnmapMemory",
+    "vkFlushMappedMemoryRanges", "vkFreeMemory", "vkGetBufferMemoryRequirements", "vkGetImageMemoryRequirements",
     "vkCreateSwapchainKHR", "vkDestroySwapchainKHR", "vkGetSwapchainImagesKHR", "vkAcquireNextImageKHR",
     "vkAcquireNextImage2KHR", "vkQueuePresentKHR", "vkUpdateDescriptorSetWithTemplate",
     "vkCmdPushDescriptorSetWithTemplate", "vkCmdPushDescriptorSetWithTemplate2", "vkCreateDescriptorUpdateTemplate",
@@ -39,6 +54,7 @@ CUSTOM = SYNC_COMMANDS | {name + "KHR" for name in SYNC_COMMANDS} | {
 # are valid only for some descriptor types, GPU-specific data).
 CUSTOM_STRUCTS = {"VkWriteDescriptorSet", "VkPipelineCacheCreateInfo"}
 QF_NAMES = {"queueFamilyIndex", "srcQueueFamilyIndex", "dstQueueFamilyIndex"}
+TRANSITION_LAYOUTS = {"oldLayout", "newLayout", "initialLayout", "finalLayout"}
 ADDRESS_TYPES = {"VkDeviceAddress", "VkDeviceOrHostAddressKHR", "VkDeviceOrHostAddressConstKHR",
                  "VkStridedDeviceAddressRegionKHR", "VkDeviceOrHostAddressConstAMDX"}
 
@@ -120,6 +136,9 @@ def needs(s, stack=()):
     r = False
     for m in structs[s]:
         t = canon(m.type)
+        if t == "VkImageLayout" and m.name in TRANSITION_LAYOUTS:
+            r = True
+            break
         if is_handle(t) or m.name in QF_NAMES or m.name in ("pQueueFamilyIndices", "memoryTypeIndex"):
             r = True
         elif t in structs and needs(t, stack + (s,)):
@@ -173,6 +192,8 @@ def emit_member(s, m):
     if m.name == "sType":
         return None
     if m.ptr == 0:
+        if t == "VkImageLayout" and m.name in TRANSITION_LAYOUTS:
+            return "  %s = c.layout(%s);" % (d, d)
         if is_handle(t):
             if m.array:
                 return "  for (size_t i = 0; i < %s; ++i) %s[i] = c.h(%s[i]);" % (m.array, d, d)
@@ -188,13 +209,12 @@ def emit_member(s, m):
         return None
     if m.ptr == 1 and m.const:
         cnt = len_expr(m.len, "d.")
+        if m.name == "pQueueFamilyIndices" and any(x.name == "sharingMode" for x in structs[s]):
+            return "  c.sharing(d.sharingMode, d.queueFamilyIndexCount, d.pQueueFamilyIndices);"
         if is_handle(t) or m.name == "pQueueFamilyIndices" or (t in xlate_set and (needs(t) or has_stype(t))):
             cond = None
             if m.noauto and cnt is not None:
-                names = [x.name for x in structs[s]]
-                if m.name == "pQueueFamilyIndices" and "sharingMode" in names:
-                    cond = "d.sharingMode == VK_SHARING_MODE_CONCURRENT"
-                elif s == "VkDescriptorSetLayoutBinding" and m.name == "pImmutableSamplers":
+                if s == "VkDescriptorSetLayoutBinding" and m.name == "pImmutableSamplers":
                     cond = ("d.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER || "
                             "d.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER")
                 elif s == "VkFramebufferCreateInfo" and m.name == "pAttachments":
@@ -202,9 +222,7 @@ def emit_member(s, m):
                 elif is_handle(t) or needs(t):
                     cond = "true"  # translated when present
             if cond:
-                if m.name == "pQueueFamilyIndices":
-                    call = "c.qfarr(%s, %s)" % (d, cnt)
-                elif is_handle(t):
+                if is_handle(t):
                     call = "c.harr(%s, %s)" % (d, cnt)
                 else:
                     call = "x_%s(c, %s, %s)" % (t, d, cnt)
@@ -268,9 +286,9 @@ for c in REG.find("commands"):
     commands.append((name, proto.find("type").text, params))
 
 # Extension-only callers may only use the KHR entry points. Give the
-# synchronization aliases their own dispatch and fallback slots.
+# synchronization and memory aliases their own dispatch and fallback slots.
 for c in REG.find("commands"):
-    if c.get("alias") in SYNC_COMMANDS and c.get("name") == c.get("alias") + "KHR":
+    if c.get("alias") in ALIASES and c.get("name") == c.get("alias") + "KHR":
         _, ret, params = next(cmd for cmd in commands if cmd[0] == c.get("alias"))
         commands.append((c.get("name"), ret, params))
 
@@ -387,11 +405,23 @@ for idx, (name, ret, params) in enumerate(commands):
         w.append("  ArenaScope as;")
         w.append("  for (int g = 1; g < d->n; ++g) {")
         w.append("    Ctx c{d, g, &arena()};")
+        if params[0].type == "VkQueue":
+            w.append("    VkQueue member_queue = %s;" % args[0])
+            if not is_void:
+                w.append("    if (!member_queue) return VK_ERROR_DEVICE_LOST;")
+            else:
+                w.append("    if (!member_queue) { vlog(\"%s: missing member queue\"); return; }" % name)
+            w.append("    auto lock = d->lock_queue(g, member_queue);")
+            args[0] = "member_queue"
+        elif name == "vkDeviceWaitIdle":
+            w.append("    std::lock_guard lock(d->acquire_mu[g]);")
         if is_void:
             w.append("    d->fn[g].%s(%s);" % (name, ", ".join(args)))
         else:
             w.append("    VkResult rg = d->fn[g].%s(%s);" % (name, ", ".join(args)))
             w.append("    if (rg < 0) vlog(\"%s failed on GPU%%d: %%d\", g, rg);" % name)
+            if name in SYNC_RESULTS:
+                w.append("    if (rg != VK_SUCCESS) return rg;")
         w.append("  }")
         if not is_void:
             w.append("  return r;")
@@ -399,7 +429,6 @@ for idx, (name, ret, params) in enumerate(commands):
     elif cat == "create":
         out_p = params[-1]
         cnt = len_expr(out_p.len, "") if out_p.len else "1"
-        ci = next((p.name for p in params[1:-1] if p.ptr == 1 and p.const and canon(p.type) in structs), "nullptr")
         args_g = args[:-1] + ["tmp"]
         w.append("  VkResult r = d->fn[0].%s(%s);" % (name, names))
         w.append("  if (r < 0 || !d->mirror) return r;")
@@ -418,8 +447,6 @@ for idx, (name, ret, params) in enumerate(commands):
             w.append("      if (%s[i] && tmp[i]) d->put(HT_%s, g, reinterpret_cast<uint64_t>(%s[i]), "
                      "reinterpret_cast<uint64_t>(tmp[i]));" % (out_p.name, canon(out_p.type), out_p.name))
         w.append("  }")
-        w.append("  after_create(d, \"%s\", %s, %s, reinterpret_cast<uint64_t>(%s[0]));" % (
-            name, first if params[0].type == "VkDevice" else "d->dev[0]", ci, out_p.name))
         w.append("  return r;")
         w.append("}")
     out.append("\n".join(w) + "\n")
