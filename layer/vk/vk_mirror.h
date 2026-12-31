@@ -19,7 +19,9 @@
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace vyrvk {
@@ -136,6 +138,8 @@ struct Dev {
   std::shared_mutex mu;
   std::unordered_map<uint64_t, uint64_t> map[kHandleTypes][kMaxGpus];
   std::unordered_map<void*, void*> dmap[kMaxGpus];  // VkQueue / VkCommandBuffer twins
+  std::unordered_map<VkCommandPool, std::unordered_set<VkCommandBuffer>> command_buffers;
+  std::unordered_map<VkDescriptorPool, std::unordered_set<VkDescriptorSet>> descriptor_sets;
 
   std::mutex mem_mu;
   struct Allocation {
@@ -182,9 +186,47 @@ struct Dev {
     std::unique_lock lk(mu);
     dmap[g][p0] = pg;
   }
-  void derase(void* p0) {
+  template <class Pool>
+  auto& children() {
+    if constexpr (std::is_same_v<Pool, VkCommandPool>) return command_buffers;
+    else return descriptor_sets;
+  }
+  template <class Pool, class Handle>
+  void publish(Pool pool, uint32_t count, Handle** groups) {
     std::unique_lock lk(mu);
-    for (int g = 1; g < n; ++g) dmap[g].erase(p0);
+    auto& owned = children<Pool>()[pool];
+    for (uint32_t i = 0; i < count; ++i) {
+      auto h = groups[0][i];
+      owned.insert(h);
+      for (int g = 1; g < n; ++g) {
+        if constexpr (std::is_same_v<Handle, VkCommandBuffer>) dmap[g][h] = groups[g][i];
+        else map[HT_VkDescriptorSet][g][reinterpret_cast<uint64_t>(h)] = reinterpret_cast<uint64_t>(groups[g][i]);
+      }
+    }
+  }
+  // Pool destruction frees all children. A descriptor pool reset also
+  // frees its children, whereas a command pool reset keeps them alive.
+  template <class Pool, class Handle = std::conditional_t<std::is_same_v<Pool, VkCommandPool>,
+                                                          VkCommandBuffer, VkDescriptorSet>>
+  void forget(Pool pool, uint32_t count = 0, const Handle* handles = nullptr) {
+    std::unique_lock lk(mu);
+    auto& pools = children<Pool>();
+    auto it = pools.find(pool);
+    if (it == pools.end()) return;
+    auto remove = [&](Handle h) {
+      for (int g = 1; g < n; ++g) {
+        if constexpr (std::is_same_v<Handle, VkCommandBuffer>) dmap[g].erase(h);
+        else map[HT_VkDescriptorSet][g].erase(reinterpret_cast<uint64_t>(h));
+      }
+    };
+    if (handles) {
+      for (uint32_t i = 0; i < count; ++i)
+        if (it->second.erase(handles[i])) remove(handles[i]);
+      if (!it->second.empty()) return;
+    } else {
+      for (auto h : it->second) remove(h);
+    }
+    pools.erase(it);
   }
 };
 

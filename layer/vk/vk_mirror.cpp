@@ -83,6 +83,16 @@ static VkResult create_group(Dev* d, const Info* ci, const VkAllocationCallbacks
                              Create create, Destroy destroy, Translate translate);
 static const void* translate_template_data(Ctx& c, VkDescriptorUpdateTemplate t, const void* data);
 
+template <class Info>
+static bool is_derivative(const Info& info) {
+  for (auto* s = static_cast<const VkBaseInStructure*>(info.pNext); s; s = s->pNext) {
+    if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO)
+      return (reinterpret_cast<const VkPipelineCreateFlags2CreateInfo*>(s)->flags &
+              VK_PIPELINE_CREATE_2_DERIVATIVE_BIT) != 0;
+  }
+  return (info.flags & VK_PIPELINE_CREATE_DERIVATIVE_BIT) != 0;
+}
+
 static void custom_VkDescriptorUpdateTemplateCreateInfo(Ctx& c, VkDescriptorUpdateTemplateCreateInfo& ci) {
   const bool set = ci.templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET;
   ci.descriptorSetLayout = set ? c.h(ci.descriptorSetLayout) : VK_NULL_HANDLE;
@@ -105,6 +115,8 @@ void Ctx::sharing(VkSharingMode& mode, uint32_t& count, const uint32_t*& familie
 const void* Ctx::chain(const void* p) {
   if (!p) return nullptr;
   auto* s = static_cast<const VkBaseInStructure*>(p);
+  // Feedback points to caller-owned output and must describe the primary.
+  if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO) return chain(s->pNext);
   for (auto& e : kChain)
     if (e.stype == s->sType) {
       void* o = a->get(e.size);
@@ -443,6 +455,101 @@ static VkResult create_group(Dev* d, const Info* ci, const VkAllocationCallbacks
   return result;
 }
 
+// A batch can return an error and still create a subset of pipelines.
+// Only publish the intersection and release every unmatched handle.
+template <class Info, class Create, class Translate>
+static VkResult create_pipelines(Dev* d, VkPipelineCache cache, uint32_t n, const Info* ci,
+                                const VkAllocationCallbacks* a, VkPipeline* out, Create create, Translate translate) {
+  ArenaScope as;
+  VkPipeline* groups[kMaxGpus] = {out};
+  VkPipelineCache caches[kMaxGpus] = {cache};
+  const Info* infos[kMaxGpus] = {ci};
+  VkResult result = VK_SUCCESS;
+  std::fill_n(out, n, VK_NULL_HANDLE);
+  try {
+    for (int g = 1; g < d->n; ++g) {
+      Ctx c{d, g, &arena()};
+      infos[g] = translate(c, ci, n);
+      caches[g] = c.h(cache);
+      if (c.missing) return VK_ERROR_DEVICE_LOST;
+      groups[g] = c.alloc<VkPipeline>(n);
+      std::fill_n(groups[g], n, VK_NULL_HANDLE);
+    }
+    for (int g = 0; g < d->n; ++g) {
+      VkResult r = (d->fn[g].*create)(d->dev[g], caches[g], n, infos[g], a, groups[g]);
+      if (r != VK_SUCCESS && (result == VK_SUCCESS || r < 0)) result = r;
+      if (r == VK_ERROR_DEVICE_LOST || std::all_of(groups[g], groups[g] + n, [](VkPipeline p) { return !p; }))
+        break;
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+      bool complete = true;
+      for (int g = 0; g < d->n; ++g) complete &= groups[g][i] != VK_NULL_HANDLE;
+      if (complete) {
+        for (int g = 1; g < d->n; ++g)
+          d->put(HT_VkPipeline, g, reinterpret_cast<uint64_t>(out[i]), reinterpret_cast<uint64_t>(groups[g][i]));
+      } else {
+        for (int g = 0; g < d->n; ++g) {
+          if (groups[g][i]) d->fn[g].vkDestroyPipeline(d->dev[g], groups[g][i], a);
+          groups[g][i] = VK_NULL_HANDLE;
+        }
+        if (result == VK_SUCCESS) result = VK_ERROR_DEVICE_LOST;
+      }
+    }
+    return result;
+  } catch (const std::bad_alloc&) {
+    for (uint32_t i = 0; i < n; ++i) {
+      if (out[i]) d->erase(HT_VkPipeline, reinterpret_cast<uint64_t>(out[i]));
+      for (int g = 0; g < d->n; ++g)
+        if (groups[g] && groups[g][i]) d->fn[g].vkDestroyPipeline(d->dev[g], groups[g][i], a);
+      out[i] = VK_NULL_HANDLE;
+    }
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+  }
+}
+
+template <class Info, class Handle, class Pool, class Allocate, class Translate>
+static VkResult allocate_children(Dev* d, const Info* ai, uint32_t n, Handle* out, Pool Info::*pool,
+                                  Allocate allocate, Translate translate) {
+  ArenaScope as;
+  const Info* infos[kMaxGpus] = {ai};
+  Handle* groups[kMaxGpus] = {out};
+  int created = 0;
+  VkResult result = VK_SUCCESS;
+  try {
+    for (int g = 1; g < d->n; ++g) {
+      Ctx c{d, g, &arena()};
+      infos[g] = translate(c, ai, 1);
+      if (c.missing) {
+        std::fill_n(out, n, VK_NULL_HANDLE);
+        return VK_ERROR_DEVICE_LOST;
+      }
+      groups[g] = c.alloc<Handle>(n);
+    }
+    for (int g = 0; g < d->n; ++g) {
+      result = (d->fn[g].*allocate)(d->dev[g], infos[g], groups[g]);
+      if (result != VK_SUCCESS) break;
+      ++created;
+    }
+    if (result == VK_SUCCESS) {
+      d->publish(ai->*pool, n, groups);
+      return VK_SUCCESS;
+    }
+  } catch (const std::bad_alloc&) {
+    result = VK_ERROR_OUT_OF_HOST_MEMORY;
+  }
+  if (created == d->n) d->forget(ai->*pool, n, out);
+  for (int g = created - 1; g >= 0; --g) {
+    if constexpr (std::is_same_v<Handle, VkCommandBuffer>) {
+      d->fn[g].vkFreeCommandBuffers(d->dev[g], infos[g]->*pool, n, groups[g]);
+    } else {
+      VkResult r = d->fn[g].vkFreeDescriptorSets(d->dev[g], infos[g]->*pool, n, groups[g]);
+      if (r != VK_SUCCESS) vlog("descriptor allocation rollback failed on GPU%d: %d", g, r);
+    }
+  }
+  std::fill_n(out, n, VK_NULL_HANDLE);
+  return result;
+}
+
 template <class Submit, class Fn, class Translate>
 static VkResult submit_mirrored(Dev* d, Fn fn, Translate translate, VkQueue queue, uint32_t n,
                                 const Submit* submits, VkFence fence) {
@@ -576,43 +683,88 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetEventStatus(VkDevice device, VkEvent eve
   return status;
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateGraphicsPipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
+                                                             const VkGraphicsPipelineCreateInfo* ci,
+                                                             const VkAllocationCallbacks* a, VkPipeline* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkCreateGraphicsPipelines)(device, cache, n, ci, a, out);
+  return create_pipelines(d, cache, n, ci, a, out, &VkFns::vkCreateGraphicsPipelines, x_VkGraphicsPipelineCreateInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateComputePipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
+                                                            const VkComputePipelineCreateInfo* ci,
+                                                            const VkAllocationCallbacks* a, VkPipeline* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkCreateComputePipelines)(device, cache, n, ci, a, out);
+  return create_pipelines(d, cache, n, ci, a, out, &VkFns::vkCreateComputePipelines, x_VkComputePipelineCreateInfo);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo* ai,
                                                             VkCommandBuffer* out) {
   Dev* d = dev_of(device);
   if (!d) return FB(vkAllocateCommandBuffers)(device, ai, out);
+  return allocate_children(d, ai, ai->commandBufferCount, out, &VkCommandBufferAllocateInfo::commandPool,
+                           &VkFns::vkAllocateCommandBuffers, x_VkCommandBufferAllocateInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDescriptorPool(VkDevice device, const VkDescriptorPoolCreateInfo* ci,
+                                                          const VkAllocationCallbacks* a, VkDescriptorPool* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkCreateDescriptorPool)(device, ci, a, out);
+  // A later member can fail after a successful allocation. All underlying
+  // pools need to support rolling back just that batch without a pool reset.
+  VkDescriptorPoolCreateInfo internal = *ci;
+  internal.flags |= VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+  return create_group(d, &internal, a, out, &VkFns::vkCreateDescriptorPool, &VkFns::vkDestroyDescriptorPool,
+                      x_VkDescriptorPoolCreateInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkAllocateDescriptorSets(VkDevice device, const VkDescriptorSetAllocateInfo* ai,
+                                                            VkDescriptorSet* out) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkAllocateDescriptorSets)(device, ai, out);
+  return allocate_children(d, ai, ai->descriptorSetCount, out, &VkDescriptorSetAllocateInfo::descriptorPool,
+                           &VkFns::vkAllocateDescriptorSets, x_VkDescriptorSetAllocateInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkFreeDescriptorSets(VkDevice device, VkDescriptorPool pool, uint32_t n,
+                                                        const VkDescriptorSet* sets) try {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkFreeDescriptorSets)(device, pool, n, sets);
   ArenaScope as;
-  const uint32_t n = ai->commandBufferCount;
-  VkCommandPool pools[kMaxGpus]{};
-  VkCommandBuffer* buffers[kMaxGpus]{};
-  int created = 0;
-  VkResult result = VK_SUCCESS;
-  try {
-    for (int g = 0; g < d->n; ++g) {
-      Ctx c{d, g, &arena()};
-      const auto* info = g ? x_VkCommandBufferAllocateInfo(c, ai, 1) : ai;
-      if (c.missing) {
-        result = VK_ERROR_DEVICE_LOST;
-        break;
-      }
-      pools[g] = info->commandPool;
-      buffers[g] = g ? c.alloc<VkCommandBuffer>(n) : out;
-      result = d->fn[g].vkAllocateCommandBuffers(d->dev[g], info, buffers[g]);
-      if (result != VK_SUCCESS) break;
-      ++created;
-    }
-    if (result == VK_SUCCESS) {
-      for (int g = 1; g < d->n; ++g)
-        for (uint32_t i = 0; i < n; ++i) d->dput(g, out[i], buffers[g][i]);
-      return VK_SUCCESS;
-    }
-  } catch (const std::bad_alloc&) {
-    result = VK_ERROR_OUT_OF_HOST_MEMORY;
+  VkDescriptorPool pools[kMaxGpus] = {pool};
+  const VkDescriptorSet* groups[kMaxGpus] = {sets};
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    pools[g] = c.h(pool);
+    groups[g] = c.harr(sets, n);
+    if (c.missing) return VK_ERROR_DEVICE_LOST;
   }
-  if (created)
-    for (uint32_t i = 0; i < n; ++i) d->derase(out[i]);
-  for (int g = created - 1; g >= 0; --g)
-    d->fn[g].vkFreeCommandBuffers(d->dev[g], pools[g], n, buffers[g]);
-  std::fill_n(out, n, VK_NULL_HANDLE);
+  VkResult result = VK_SUCCESS;
+  for (int g = 0; g < d->n; ++g) {
+    VkResult r = d->fn[g].vkFreeDescriptorSets(d->dev[g], pools[g], n, groups[g]);
+    if (r != VK_SUCCESS) result = r;
+  }
+  d->forget(pool, n, sets);
+  return result;
+} catch (const std::bad_alloc&) {
+  return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkResetDescriptorPool(VkDevice device, VkDescriptorPool pool,
+                                                         VkDescriptorPoolResetFlags flags) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkResetDescriptorPool)(device, pool, flags);
+  VkResult result = d->fn[0].vkResetDescriptorPool(device, pool, flags);
+  if (result != VK_SUCCESS) return result;
+  d->forget(pool);
+  for (int g = 1; g < d->n; ++g) {
+    Ctx c{d, g, &arena()};
+    VkDescriptorPool member = c.h(pool);
+    if (!member) return VK_ERROR_DEVICE_LOST;
+    VkResult r = d->fn[g].vkResetDescriptorPool(d->dev[g], member, flags);
+    if (r != VK_SUCCESS) result = r;
+  }
   return result;
 }
 

@@ -47,7 +47,7 @@ GROUP_CREATE = {
     "vkCreateFence", "vkCreateEvent", "vkCreateSemaphore", "vkCreateCommandPool", "vkCreateQueryPool",
     "vkCreateBuffer", "vkCreateImage", "vkCreateBufferView", "vkCreateImageView", "vkCreateShaderModule",
     "vkCreatePipelineCache", "vkCreatePipelineLayout", "vkCreateSampler", "vkCreateDescriptorSetLayout",
-    "vkCreateDescriptorPool", "vkCreateFramebuffer", "vkCreateRenderPass", "vkCreateRenderPass2",
+    "vkCreateFramebuffer", "vkCreateRenderPass", "vkCreateRenderPass2",
     "vkCreateSamplerYcbcrConversion", "vkCreateDescriptorUpdateTemplate",
 }
 SYNC_RESULTS = {
@@ -57,7 +57,9 @@ SYNC_RESULTS = {
     "vkBindBufferMemory2KHR", "vkBindImageMemory2KHR", "vkInvalidateMappedMemoryRanges",
 }
 CUSTOM = SYNC_COMMANDS | MEMORY_COMMANDS | {name + "KHR" for name in SYNC_COMMANDS | MEMORY_COMMANDS} | {
-    "vkGetEventStatus", "vkAllocateCommandBuffers", "vkAllocateMemory",
+    "vkGetEventStatus", "vkAllocateCommandBuffers", "vkAllocateMemory", "vkAllocateDescriptorSets",
+    "vkFreeDescriptorSets", "vkResetDescriptorPool", "vkCreateDescriptorPool",
+    "vkCreateGraphicsPipelines", "vkCreateComputePipelines",
     "vkDestroyDevice", "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkQueueSubmit", "vkQueueBindSparse",
     "vkWaitForFences", "vkGetFenceStatus", "vkMapMemory", "vkUnmapMemory",
     "vkFlushMappedMemoryRanges", "vkFreeMemory", "vkGetBufferMemoryRequirements", "vkGetImageMemoryRequirements",
@@ -207,6 +209,8 @@ def emit_member(s, m):
     if m.name == "sType":
         return None
     if m.ptr == 0:
+        if m.name == "basePipelineHandle" and s in ("VkGraphicsPipelineCreateInfo", "VkComputePipelineCreateInfo"):
+            return "  d.basePipelineHandle = is_derivative(d) ? c.h(d.basePipelineHandle) : VK_NULL_HANDLE;"
         if t == "VkImageLayout" and m.name in TRANSITION_LAYOUTS:
             return "  %s = c.layout(%s);" % (d, d)
         if is_handle(t):
@@ -411,12 +415,14 @@ for idx, (name, ret, params) in enumerate(commands):
         if obj_type is not None:
             cnt = len_expr(obj_type.len, "") if obj_type.ptr else None
             if obj_type.type == "VkCommandBuffer":
-                w.append("    for (uint64_t i = 0; i < %s; ++i) d->derase(%s[i]);" % (cnt or "1", obj_type.name))
+                w.append("    d->forget(commandPool, commandBufferCount, pCommandBuffers);")
             elif obj_type.ptr:
                 w.append("    for (uint64_t i = 0; i < %s; ++i) d->erase(HT_%s, reinterpret_cast<uint64_t>(%s[i]));" % (
                     cnt or "1", canon(obj_type.type), obj_type.name))
             else:
                 w.append("    d->erase(HT_%s, reinterpret_cast<uint64_t>(%s));" % (canon(obj_type.type), obj_type.name))
+        if name in ("vkDestroyDescriptorPool", "vkDestroyCommandPool"):
+            w.append("    d->forget(%s);" % obj_type.name)
         if base == "vkDestroyDescriptorUpdateTemplate":
             w.append("    std::lock_guard lk(d->mem_mu);")
             w.append("    d->templates.erase(descriptorUpdateTemplate);")
