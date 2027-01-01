@@ -100,10 +100,17 @@ every GPU's copy of that data current:
   before the application's next fence signal.
 
 Mixed replay includes atomic buffer copies and immediate buffer writes.
-For a separate readback submission in the same frame, `Map` reads the
-rendering GPU's bytes even when every GPU ran the copy. Upload buffers
-require successful mappings on all members. Dirty-page collection and
-replication are serialized between unmap and submission.
+For a separate readback submission in the same frame, the layer records
+the rendering GPU even when every GPU ran the copy. A buffer can contain
+results from several frames. Each write updates just the affected byte
+ranges, keeping previous owners on either side and in texture row padding.
+`Map` assembles the requested range at the original buffer offsets.
+Multi-GPU AFR callers must map again after fence completion to refresh
+the CPU shadow. A persistently held pointer alone cannot see new results.
+Standard readback heaps in primary, broadcast and single-GPU modes map
+GPU0 directly. Upload buffers require successful mappings on all members.
+Dirty-page collection and replication are serialized between unmap and
+submission.
 
 Query data is local to the GPU that executed the query. In AFR the layer
 tracks the members that received each `EndQuery` at submission time.

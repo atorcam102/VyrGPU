@@ -16,12 +16,82 @@ void VList::on_name() {
   name_all(name_, a, dev_->n());
 }
 
-void VList::note_readback(ID3D12Resource* r) {
-  if (r && V_<VResource>(r)->readback_) readback_writes.push_back(V_<VResource>(r));
+void VList::note_readback(ID3D12Resource* r, VResource::WriteRange range) {
+  auto* dst = V_<VResource>(r);
+  if (!dst->readback_ || !range.bytes) return;
+  if (!range.fits(dst->desc_.Width)) {
+    recording_error_ = E_INVALIDARG;
+    return;
+  }
+  try {
+    readback_writes.push_back({dst, range});
+  } catch (const std::bad_alloc&) {
+    recording_error_ = E_OUTOFMEMORY;
+  }
+}
+
+void VList::note_texture_readback(const D3D12_TEXTURE_COPY_LOCATION& dst, UINT x, UINT y, UINT z,
+                                  const D3D12_TEXTURE_COPY_LOCATION& src, const D3D12_BOX* box) {
+  if (!V_<VResource>(dst.pResource)->readback_) return;
+  if (dst.Type != D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT) {
+    recording_error_ = E_INVALIDARG;
+    return;
+  }
+  if (box && (box->left >= box->right || box->top >= box->bottom || box->front >= box->back)) return;
+  const auto& layout = dst.PlacedFootprint;
+  const auto& fp = layout.Footprint;
+  // Ask the device for unpadded row lengths and storage row counts. In
+  // particular, a row of a block-compressed format spans several texel rows.
+  auto measure = [&](UINT width, UINT height, UINT& rows, UINT64& bytes) {
+    D3D12_RESOURCE_DESC d{};
+    d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    d.Width = width;
+    d.Height = height;
+    d.MipLevels = d.DepthOrArraySize = 1;
+    d.SampleDesc.Count = 1;
+    d.Format = fp.Format;
+    UINT64 total = 0;
+    dev_->GetCopyableFootprints(&d, 0, 1, 0, nullptr, &rows, &bytes, &total);
+    if (total && total != UINT64_MAX && rows && bytes) return true;
+    recording_error_ = E_INVALIDARG;
+    return false;
+  };
+  UINT rows = 0, depth = 0;
+  UINT64 bytes = 0;
+  if (box) {
+    depth = box->back - box->front;
+    if (!measure(box->right - box->left, box->bottom - box->top, rows, bytes)) return;
+  } else if (src.Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX) {
+    auto desc = src.pResource->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT source{};
+    UINT64 total = 0;
+    dev_->GetCopyableFootprints(&desc, src.SubresourceIndex, 1, 0, &source, &rows, &bytes, &total);
+    if (!total || total == UINT64_MAX) { recording_error_ = E_INVALIDARG; return; }
+    depth = source.Footprint.Depth;
+  } else {
+    const auto& source = src.PlacedFootprint.Footprint;
+    depth = source.Depth;
+    if (!measure(source.Width, source.Height, rows, bytes)) return;
+  }
+  UINT row_start = 0, slice_rows = 0, unused_rows = 0;
+  UINT64 col_start = 0, unused_bytes = 0;
+  if (x && !measure(x, fp.Height, unused_rows, col_start)) return;
+  if (y && !measure(fp.Width, y, row_start, unused_bytes)) return;
+  if ((depth > 1 || z) && !measure(fp.Width, fp.Height, slice_rows, unused_bytes)) return;
+  const UINT64 slice_pitch = UINT64(fp.RowPitch) * slice_rows;
+  const UINT64 row_offset = UINT64(fp.RowPitch) * row_start;
+  if (col_start > fp.RowPitch || bytes > fp.RowPitch - col_start ||
+      row_offset > UINT64_MAX - layout.Offset || col_start > UINT64_MAX - layout.Offset - row_offset ||
+      (z && slice_pitch > (UINT64_MAX - layout.Offset - row_offset - col_start) / z)) {
+    recording_error_ = E_INVALIDARG;
+    return;
+  }
+  const UINT64 start = layout.Offset + row_offset + col_start + z * slice_pitch;
+  note_readback(dst.pResource, {start, bytes, fp.RowPitch, slice_pitch, rows, depth});
 }
 
 HRESULT VList::Close() {
-  HRESULT hr = recording_failed_ ? E_OUTOFMEMORY : S_OK;
+  HRESULT hr = recording_error_;
   FOR_G {
     HRESULT h = l[g]->Close();
     if (FAILED(h)) hr = h;
@@ -33,7 +103,7 @@ HRESULT VList::Reset(ID3D12CommandAllocator* a, ID3D12PipelineState* p) {
   readback_writes.clear();
   immediate_writes.clear();
   queries_.clear();
-  recording_failed_ = false;
+  recording_error_ = S_OK;
   gpu_work_ = false;
   has_copy_ = false;
   for (auto& r : replay_) r.clear();
@@ -52,7 +122,7 @@ void VList::Dispatch(UINT x, UINT y, UINT z) { gpu_work_ = true; FOR_G l[g]->Dis
 
 void VList::CopyBufferRegion(ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff, UINT64 n) {
   has_copy_ = true;
-  note_readback(dst);
+  note_readback(dst, {doff, n});
   const bool rec = replay_wanted();
   FOR_G {
     ID3D12Resource *d = R(dst, g), *s = R(src, g);
@@ -67,7 +137,7 @@ void VList::CopyBufferRegion(ID3D12Resource* dst, UINT64 doff, ID3D12Resource* s
 void VList::CopyTextureRegion(const D3D12_TEXTURE_COPY_LOCATION* dst, UINT x, UINT y, UINT z,
                               const D3D12_TEXTURE_COPY_LOCATION* src, const D3D12_BOX* box) {
   has_copy_ = true;
-  note_readback(dst->pResource);
+  note_texture_readback(*dst, x, y, z, *src, box);
   const bool rec = replay_wanted();
   const bool has_box = box != nullptr;
   const D3D12_BOX bx = box ? *box : D3D12_BOX{};
@@ -85,7 +155,7 @@ void VList::CopyTextureRegion(const D3D12_TEXTURE_COPY_LOCATION* dst, UINT x, UI
 
 void VList::CopyResource(ID3D12Resource* dst, ID3D12Resource* src) {
   has_copy_ = true;
-  note_readback(dst);
+  note_readback(dst, {0, V_<VResource>(dst)->desc_.Width});
   const bool rec = replay_wanted();
   FOR_G {
     ID3D12Resource *d = R(dst, g), *s = R(src, g);
@@ -248,7 +318,7 @@ void VList::track_query(VQueryHeap* heap, UINT first, UINT count, bool resolve) 
   try {
     queries_.push_back({heap, first, count, resolve});
   } catch (const std::bad_alloc&) {
-    recording_failed_ = true;
+    recording_error_ = E_OUTOFMEMORY;
   }
 }
 void VList::BeginQuery(ID3D12QueryHeap* q, D3D12_QUERY_TYPE t, UINT i) {
@@ -263,7 +333,23 @@ void VList::EndQuery(ID3D12QueryHeap* q, D3D12_QUERY_TYPE t, UINT i) {
 void VList::ResolveQueryData(ID3D12QueryHeap* q, D3D12_QUERY_TYPE t, UINT s, UINT n, ID3D12Resource* d, UINT64 o) {
   if (!V_<VResource>(d)->readback_) gpu_work_ = true;
   track_query(V_<VQueryHeap>(q), s, n, true);
-  note_readback(d);
+  UINT64 stride;
+  switch (t) {
+    case D3D12_QUERY_TYPE_OCCLUSION:
+    case D3D12_QUERY_TYPE_BINARY_OCCLUSION:
+    case D3D12_QUERY_TYPE_TIMESTAMP: stride = sizeof(UINT64); break;
+    case D3D12_QUERY_TYPE_PIPELINE_STATISTICS: stride = sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS); break;
+    case D3D12_QUERY_TYPE_PIPELINE_STATISTICS1: stride = sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS1); break;
+    case D3D12_QUERY_TYPE_SO_STATISTICS_STREAM0:
+    case D3D12_QUERY_TYPE_SO_STATISTICS_STREAM1:
+    case D3D12_QUERY_TYPE_SO_STATISTICS_STREAM2:
+    case D3D12_QUERY_TYPE_SO_STATISTICS_STREAM3: stride = sizeof(D3D12_QUERY_DATA_SO_STATISTICS); break;
+    default:
+      VLOG("unsupported graphics query type %u", unsigned(t));
+      recording_error_ = DXGI_ERROR_UNSUPPORTED;
+      return;
+  }
+  note_readback(d, {o, n * stride});
   FOR_G l[g]->ResolveQueryData(V_<VQueryHeap>(q)->q[g].Get(), t, s, n, R(d, g), o);
 }
 void VList::SetPredication(ID3D12Resource* b, UINT64 o, D3D12_PREDICATION_OP op) { FOR_G l[g]->SetPredication(R(b, g), o, op); }

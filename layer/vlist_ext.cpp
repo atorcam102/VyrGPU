@@ -55,7 +55,7 @@ void VList::AtomicCopyBufferUINT64(ID3D12Resource* dst, UINT64 doff, ID3D12Resou
 void VList::atomic_copy(bool wide, ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff,
                         UINT n, ID3D12Resource* const* deps, const D3D12_SUBRESOURCE_RANGE_UINT64* ranges) {
   has_copy_ = true;
-  note_readback(dst);
+  note_readback(dst, {doff, wide ? sizeof(UINT64) : sizeof(UINT)});
   auto copy = wide ? &ID3D12GraphicsCommandList1::AtomicCopyBufferUINT64
                    : &ID3D12GraphicsCommandList1::AtomicCopyBufferUINT;
   std::vector<D3D12_SUBRESOURCE_RANGE_UINT64> saved;
@@ -94,7 +94,7 @@ void VList::WriteBufferImmediate(UINT n, const D3D12_WRITEBUFFERIMMEDIATE_PARAME
   try {
     for (UINT i = 0; i < n; ++i) immediate_writes.push_back(p[i].Dest);
   } catch (const std::bad_alloc&) {
-    recording_failed_ = true;
+    recording_error_ = E_OUTOFMEMORY;
     return;
   }
   std::vector<D3D12_WRITEBUFFERIMMEDIATE_MODE> modes;

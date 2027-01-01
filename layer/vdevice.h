@@ -106,7 +106,16 @@ class VResource : public VChild<ID3D12Resource2> {
   uint8_t* shadow_ = nullptr;
   size_t shadow_size_ = 0;
   std::mutex shadow_mu_;
-  std::atomic<int> last_writer_{-1};
+  // Only store boundaries where the writer changes. Before the first
+  // boundary the source is GPU0. Protected by shadow_mu_.
+  std::map<UINT64, int> readback_owners_;
+  struct WriteRange {
+    UINT64 offset, bytes;
+    UINT64 row_pitch = 0, slice_pitch = 0;
+    UINT rows = 1, slices = 1;
+    bool fits(UINT64 capacity) const;
+  };
+  HRESULT mark_readback(const WriteRange& range, int gpu);
   bool swapchain_buffer_ = false;
   // Real swap chain buffer when GPU0 renders into a VyrGPU-owned offscreen
   // copy (parallel presentation path); null when r[0] is the real buffer.
@@ -352,7 +361,7 @@ class VDevice : public VBase<ID3D12Device14> {
   // ---- translation ------------------------------------------------------
   void register_va(VResource* r);
   void unregister_va(VResource* r);
-  void mark_address_writer(D3D12_GPU_VIRTUAL_ADDRESS va0, int writer);
+  HRESULT mark_address_writer(D3D12_GPU_VIRTUAL_ADDRESS va0, int writer);
   D3D12_GPU_VIRTUAL_ADDRESS xlate_va(D3D12_GPU_VIRTUAL_ADDRESS va0, int g);
   void register_heap(VDescHeap* h);
   void unregister_heap(VDescHeap* h);

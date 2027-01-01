@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <iterator>
 #include <memory>
 
 namespace vyrl {
@@ -26,6 +27,8 @@ HRESULT VResource::finish_init() {
                    (t == D3D12_HEAP_TYPE_CUSTOM && heap_props_.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE);
   bool cpu_read = t == D3D12_HEAP_TYPE_READBACK ||
                   (t == D3D12_HEAP_TYPE_CUSTOM && heap_props_.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_BACK);
+  // When the CPU always consumes GPU0, preserve native persistent mappings.
+  if (t == D3D12_HEAP_TYPE_READBACK && (n == 1 || config().mode != Mode::AFR)) cpu_read = false;
   if (cpu_write || cpu_read) {
     shadow_size_ = static_cast<size_t>(desc_.Width);
     D3D12_RANGE none{0, 0};
@@ -96,20 +99,71 @@ HRESULT VResource::sync_upload(uint64_t& bytes) {
   return S_OK;
 }
 
+bool VResource::WriteRange::fits(UINT64 capacity) const {
+  if (!rows || !slices || offset > capacity || bytes > capacity - offset) return false;
+  UINT64 room = capacity - offset - bytes;
+  if (rows > 1) {
+    if (row_pitch < bytes || row_pitch > room / (rows - 1)) return false;
+    room -= row_pitch * (rows - 1);
+  }
+  return slices == 1 || (slice_pitch >= (rows - 1) * row_pitch + bytes && slice_pitch <= room / (slices - 1));
+}
+
+HRESULT VResource::mark_readback(const WriteRange& range, int gpu) try {
+  if (!range.fits(shadow_size_)) return E_INVALIDARG;
+  if (!range.bytes) return S_OK;
+  std::lock_guard lk(shadow_mu_);
+  auto& owners = readback_owners_;
+  auto assign = [&](UINT64 start, UINT64 end) {
+    auto first = owners.lower_bound(start);
+    auto last = owners.upper_bound(end);
+    const int left = first == owners.begin() ? 0 : std::prev(first)->second;
+    const int right = last == owners.begin() ? 0 : std::prev(last)->second;
+    if (first == last && left == gpu) return;
+    // Install both ends before removing interior changes. An overwritten
+    // subrange must restore the previous owner immediately after its end.
+    const bool keep_end = end < shadow_size_ && right != gpu;
+    if (keep_end) owners.try_emplace(end, right);
+    if (left != gpu) owners.insert_or_assign(start, gpu);
+    owners.erase(left == gpu ? owners.lower_bound(start) : owners.upper_bound(start),
+                 keep_end ? owners.lower_bound(end) : owners.upper_bound(end));
+  };
+  for (UINT z = 0; z < range.slices; ++z) {
+    const UINT64 start = range.offset + z * range.slice_pitch;
+    if (range.rows == 1 || range.row_pitch == range.bytes) {
+      assign(start, start + range.rows * range.bytes);
+    } else {
+      for (UINT y = 0; y < range.rows; ++y) {
+        const UINT64 row = start + y * range.row_pitch;
+        assign(row, row + range.bytes);
+      }
+    }
+  }
+  return S_OK;
+} catch (const std::bad_alloc&) {
+  return E_OUTOFMEMORY;
+}
+
 HRESULT VResource::Map(UINT sub, const D3D12_RANGE* read, void** data) {
   if (!shadow_) {
-    // Not CPU visible through the shadow path (textures, default heap): let
-    // the primary copy answer (this matches D3D12 error behaviour).
+    // Textures, default heaps and native single-source readbacks.
     return r[0]->Map(sub, read, data);
   }
+  if (data) *data = nullptr;
   if (sub != 0) return E_INVALIDARG;
   if (readback_ && (!read || read->End > read->Begin)) {
     std::lock_guard lk(shadow_mu_);
-    int w = last_writer_.load();
-    if (w < 0) w = 0;
-    size_t b = 0, e = shadow_size_;
-    if (read) { b = read->Begin; e = std::min<size_t>(read->End, shadow_size_); }
-    if (e > b) std::memcpy(shadow_ + b, static_cast<uint8_t*>(mapped_[w]) + b, e - b);
+    size_t b = read ? read->Begin : 0;
+    const size_t end = read ? read->End : shadow_size_;
+    if (end > shadow_size_) return E_INVALIDARG;
+    auto it = readback_owners_.upper_bound(b);
+    int gpu = it == readback_owners_.begin() ? 0 : std::prev(it)->second;
+    while (b < end) {
+      const size_t e = it == readback_owners_.end() ? end : std::min<size_t>(it->first, end);
+      std::memcpy(shadow_ + b, static_cast<uint8_t*>(mapped_[gpu]) + b, e - b);
+      b = e;
+      if (b < end) gpu = (it++)->second;
+    }
   }
   if (data) *data = shadow_;
   return S_OK;
@@ -374,17 +428,23 @@ void VQueue::ExecuteCommandLists(UINT n, ID3D12CommandList* const* lists) {
     mask = dev_->all_gpus();
     stats().broadcast_data_lists += n;
   }
+  for (UINT i = 0; i < n; ++i) {
+    auto* list = static_cast<VList*>(lists[i]);
+    for (const auto& write : list->readback_writes) {
+      submission_error = write.resource->mark_readback(write.range, writer);
+      if (FAILED(submission_error)) return;
+    }
+    for (auto va : list->immediate_writes) {
+      submission_error = dev_->mark_address_writer(va, writer);
+      if (FAILED(submission_error)) return;
+    }
+  }
   for (int g = 0; g < dev_->n(); ++g) {
     if (!(mask & (1u << g))) continue;
     if (afr && present_q && g == frame_gpu) timer_begin(g);
     for (UINT i = 0; i < n; ++i) physical[i] = static_cast<VList*>(lists[i])->l[g].Get();
     q[g]->ExecuteCommandLists(n, physical);
     stats().lists_on[g] += n;
-  }
-  for (UINT i = 0; i < n; ++i) {
-    auto* list = static_cast<VList*>(lists[i]);
-    for (VResource* r : list->readback_writes) r->last_writer_ = writer;
-    for (auto va : list->immediate_writes) dev_->mark_address_writer(va, writer);
   }
   if (afr && copies && mask != dev_->all_gpus()) {
     for (int g = 0; g < dev_->n(); ++g) {
@@ -562,11 +622,14 @@ void VDevice::visit_address(D3D12_GPU_VIRTUAL_ADDRESS va0, Visit visit) {
     if (offset < r->desc_.Width && visit(r, offset)) break;
   }
 }
-void VDevice::mark_address_writer(D3D12_GPU_VIRTUAL_ADDRESS va0, int writer) {
-  visit_address(va0, [&](VResource* r, UINT64) {
-    if (r->readback_) r->last_writer_ = writer;
-    return false;
+HRESULT VDevice::mark_address_writer(D3D12_GPU_VIRTUAL_ADDRESS va0, int writer) {
+  HRESULT hr = S_OK;
+  visit_address(va0, [&](VResource* r, UINT64 offset) {
+    if (r->readback_ && r->desc_.Width - offset >= sizeof(UINT))
+      hr = r->mark_readback({offset, sizeof(UINT)}, writer);
+    return FAILED(hr);
   });
+  return hr;
 }
 D3D12_GPU_VIRTUAL_ADDRESS VDevice::xlate_va(D3D12_GPU_VIRTUAL_ADDRESS va0, int g) {
   if (g == 0 || !va0) return va0;

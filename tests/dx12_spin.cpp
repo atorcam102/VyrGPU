@@ -498,10 +498,12 @@ int main(int argc, char** argv) {
                                         IID_PPV_ARGS(&readback)));
   ComPtr<ID3D12QueryHeap> queries;
   ComPtr<ID3D12Resource> query_result;
+  using PipelineStats = D3D12_QUERY_DATA_PIPELINE_STATISTICS;
+  constexpr SIZE_T stride = sizeof(PipelineStats);
   if (queue_checks) {
-    D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS, 1, 0};
+    D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS, 4, 0};
     CHECK(device->CreateQueryHeap(&desc, IID_PPV_ARGS(&queries)));
-    auto query_desc = bufdesc(sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS));
+    auto query_desc = bufdesc(4 * stride);
     CHECK(device->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &query_desc, D3D12_RESOURCE_STATE_COPY_DEST,
                                           nullptr, IID_PPV_ARGS(&query_result)));
   }
@@ -557,7 +559,12 @@ int main(int argc, char** argv) {
     CHECK(allocs[bi]->Reset());
     CHECK(list->Reset(allocs[bi].Get(), pso.Get()));
     const bool cap = f == capture;
-    if (cap && queue_checks) list->BeginQuery(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, 0);
+    // Frame zero is mirrored during bootstrap. The next three frames can
+    // have different producers for neighboring slots in one CPU mapping.
+    const bool early = f >= 1 && f <= 3;
+    const bool sample = queue_checks && (cap || early);
+    const UINT slot = early ? f - 1 : 3;
+    if (sample) list->BeginQuery(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, slot);
     list->SetGraphicsRootSignature(root.Get());
     ID3D12DescriptorHeap* heaps[] = {srv_heap.Get()};
     list->SetDescriptorHeaps(1, heaps);
@@ -585,7 +592,7 @@ int main(int argc, char** argv) {
     list->IASetVertexBuffers(0, 1, &vbv);
     list->DrawInstanced(6, instances, 0, 0);
     if (modern) list4->EndRenderPass();
-    if (cap && queue_checks) list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, 0);
+    if (sample) list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, slot);
     if (cap) {
       if (queue_checks) {
         // A separate data-only submission has to read from the same GPU
@@ -610,23 +617,45 @@ int main(int argc, char** argv) {
     CHECK(list->Close());
     queue->ExecuteCommandLists(1, lists);
     CHECK(swap->Present(0, 0));
-    if (cap && queue_checks) {
+    if (sample) {
       // With the 0,1 pattern the next frame is assigned to another GPU.
-      // Only the GPU that executed the draw has a valid query in slot 0.
+      // Only the GPU that executed the draw has a valid query in this slot.
       CHECK(list->Reset(allocs[bi].Get(), nullptr));
-      list->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, 0, 1, query_result.Get(), 0);
+      list->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, slot, 1,
+                             query_result.Get(), slot * stride);
       CHECK(list->Close());
       queue->ExecuteCommandLists(1, lists);
     }
     fv[bi] = next;
     CHECK(queue->Signal(fence.Get(), next++));
-    if (cap) {
-      wait_frame(fv[bi]);
-      if (queue_checks) {
-        D3D12_RANGE qr{0, sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS)};
+    if (cap || (queue_checks && f == 3)) wait_frame(fv[bi]);
+    if (queue_checks && f == 3) {
+      // Map returns the buffer base even when the requested range begins
+      // inside a record. Read only fields fully inside the specified range.
+      for (SIZE_T skip : {sizeof(UINT64), SIZE_T(0)}) {
+        D3D12_RANGE qr{skip, skip ? 2 * stride + sizeof(UINT64) : 3 * stride};
         void* mapped = nullptr;
         CHECK(query_result->Map(0, &qr, &mapped));
-        auto stats = *static_cast<const D3D12_QUERY_DATA_PIPELINE_STATISTICS*>(mapped);
+        auto* stats = static_cast<const PipelineStats*>(mapped);
+        bool ok = true;
+        for (UINT i = 0; i < 3; ++i) {
+          if (!skip || i > 0) ok &= stats[i].IAVertices == UINT64(instances) * 6;
+          if (!skip || i < 2) ok &= stats[i].IAPrimitives == UINT64(instances) * 2;
+        }
+        query_result->Unmap(0, &none);
+        if (!ok) {
+          std::fprintf(stderr, "Invalid statistics across adjacent readback ranges\n");
+          return 1;
+        }
+      }
+      std::printf("Split readback ranges passed\n");
+    }
+    if (cap) {
+      if (queue_checks) {
+        D3D12_RANGE qr{slot * stride, (slot + 1) * stride};
+        void* mapped = nullptr;
+        CHECK(query_result->Map(0, &qr, &mapped));
+        auto stats = static_cast<const PipelineStats*>(mapped)[slot];
         query_result->Unmap(0, &none);
         if (stats.IAVertices != UINT64(instances) * 6 || stats.IAPrimitives != UINT64(instances) * 2) {
           std::fprintf(stderr, "Unexpected input assembly statistics after Present\n");

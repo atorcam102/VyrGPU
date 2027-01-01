@@ -47,6 +47,7 @@ def run(exe, args, env_extra, cwd):
         "image_hash": h.group(2) if h else None,
         "queue_checks_passed": ("Queue batch and fence checks passed" in out and
                                 "Post-present query readback passed" in out),
+        "split_readback_passed": "Split readback ranges passed" in out,
         "adapter": adapter.group(1).strip() if adapter else None,
         "log_tail": out.strip().splitlines()[-3:],
     }
@@ -59,6 +60,8 @@ def check_run(r, frames, capture, queue_checks, cwd):
         return "missing or unexpected capture"
     if queue_checks and not r["queue_checks_passed"]:
         return "queue checks did not run"
+    if queue_checks and frames >= 4 and not r["split_readback_passed"]:
+        return "missing check for adjacent readback ranges"
     image = Path(cwd) / (r["name"] + ".bmp")
     if not image.is_file() or image.stat().st_size <= 54:
         return "missing application image"
