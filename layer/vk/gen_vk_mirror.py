@@ -11,7 +11,7 @@ VkCommandBuffer, declared in vulkan_core.h) falls into one category:
   destroy : vkDestroy*/vkFree* -> twins destroyed, maps erased
   mirror  : no output -> executed on GPU0, then on each member with translated arguments
   gpu0    : queries and anything that cannot be translated -> GPU0 only (no wrapper)
-  custom  : hand-written in vk_mirror_custom.cpp
+  custom  : hand-written in vk_mirror.cpp or vyr_vk.cpp
 Run: python layer/vk/gen_vk_mirror.py
 """
 import os
@@ -23,21 +23,56 @@ SDK = os.environ.get("VULKAN_SDK", r"C:\VulkanSDK\1.4.363.0")
 CORE = open(os.path.join(SDK, "Include", "vulkan", "vulkan_core.h"), encoding="utf-8").read()
 REG = ET.parse(os.path.join(SDK, "share", "vulkan", "registry", "vk.xml")).getroot()
 
-CUSTOM = {
-    "vkDestroyDevice", "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkQueueSubmit", "vkQueueSubmit2",
-    "vkWaitForFences", "vkGetFenceStatus", "vkWaitSemaphores", "vkMapMemory", "vkMapMemory2", "vkUnmapMemory",
-    "vkUnmapMemory2", "vkFlushMappedMemoryRanges", "vkFreeMemory",
-    "vkGetBufferMemoryRequirements", "vkGetBufferMemoryRequirements2", "vkGetImageMemoryRequirements",
-    "vkGetImageMemoryRequirements2", "vkGetDeviceBufferMemoryRequirements", "vkGetDeviceImageMemoryRequirements",
+SYNC_COMMANDS = {"vkGetSemaphoreCounterValue", "vkWaitSemaphores", "vkSignalSemaphore", "vkQueueSubmit2"}
+SYNC_ALIASES = SYNC_COMMANDS | {
+    "vkCmdSetEvent2", "vkCmdResetEvent2", "vkCmdWaitEvents2", "vkCmdPipelineBarrier2", "vkCmdWriteTimestamp2",
+}
+MEMORY_COMMANDS = {
+    "vkMapMemory2", "vkUnmapMemory2", "vkGetBufferMemoryRequirements2", "vkGetImageMemoryRequirements2",
+    "vkGetDeviceBufferMemoryRequirements", "vkGetDeviceImageMemoryRequirements",
+}
+RESOURCE_ALIASES = {
+    "vkBindBufferMemory2", "vkBindImageMemory2", "vkCreateDescriptorUpdateTemplate",
+    "vkDestroyDescriptorUpdateTemplate", "vkUpdateDescriptorSetWithTemplate", "vkCmdPushDescriptorSet",
+    "vkCmdPushDescriptorSetWithTemplate", "vkCmdPushDescriptorSet2", "vkCmdPushDescriptorSetWithTemplate2",
+    "vkCmdBindDescriptorSets2", "vkCmdPushConstants2", "vkCreateSamplerYcbcrConversion",
+    "vkDestroySamplerYcbcrConversion", "vkCreateRenderPass2", "vkCmdBeginRenderPass2", "vkCmdEndRenderPass2",
+    "vkCmdNextSubpass2", "vkCmdBeginRendering", "vkCmdEndRendering", "vkCmdCopyBuffer2", "vkCmdCopyImage2",
+    "vkCmdBlitImage2", "vkCmdCopyBufferToImage2", "vkCmdCopyImageToBuffer2", "vkCmdResolveImage2",
+}
+ALIASES = SYNC_ALIASES | MEMORY_COMMANDS | RESOURCE_ALIASES
+# Single-output operations with a matching destroy command can publish all
+# handles together and unwind successfully created objects on failure.
+GROUP_CREATE = {
+    "vkCreateFence", "vkCreateEvent", "vkCreateSemaphore", "vkCreateCommandPool", "vkCreateQueryPool",
+    "vkCreateBuffer", "vkCreateImage", "vkCreateBufferView", "vkCreateImageView", "vkCreateShaderModule",
+    "vkCreatePipelineCache", "vkCreatePipelineLayout", "vkCreateSampler", "vkCreateDescriptorSetLayout",
+    "vkCreateFramebuffer", "vkCreateRenderPass", "vkCreateRenderPass2",
+    "vkCreateSamplerYcbcrConversion", "vkCreateDescriptorUpdateTemplate",
+}
+SYNC_RESULTS = {
+    "vkQueueWaitIdle", "vkDeviceWaitIdle", "vkResetFences", "vkSetEvent", "vkResetEvent",
+    "vkBeginCommandBuffer", "vkEndCommandBuffer", "vkResetCommandBuffer", "vkResetCommandPool",
+    "vkBindBufferMemory", "vkBindImageMemory", "vkBindBufferMemory2", "vkBindImageMemory2",
+    "vkBindBufferMemory2KHR", "vkBindImageMemory2KHR",
+}
+CUSTOM = SYNC_COMMANDS | MEMORY_COMMANDS | {name + "KHR" for name in SYNC_COMMANDS | MEMORY_COMMANDS} | {
+    "vkGetEventStatus", "vkAllocateCommandBuffers", "vkAllocateMemory", "vkAllocateDescriptorSets",
+    "vkFreeDescriptorSets", "vkResetDescriptorPool", "vkCreateDescriptorPool",
+    "vkCreateGraphicsPipelines", "vkCreateComputePipelines",
+    "vkDestroyDevice", "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkQueueSubmit", "vkQueueBindSparse",
+    "vkWaitForFences", "vkGetFenceStatus", "vkMapMemory", "vkUnmapMemory",
+    "vkFlushMappedMemoryRanges", "vkInvalidateMappedMemoryRanges", "vkFreeMemory",
+    "vkGetBufferMemoryRequirements", "vkGetImageMemoryRequirements",
     "vkCreateSwapchainKHR", "vkDestroySwapchainKHR", "vkGetSwapchainImagesKHR", "vkAcquireNextImageKHR",
-    "vkAcquireNextImage2KHR", "vkQueuePresentKHR", "vkUpdateDescriptorSetWithTemplate",
-    "vkCmdPushDescriptorSetWithTemplate", "vkCmdPushDescriptorSetWithTemplate2", "vkCreateDescriptorUpdateTemplate",
-    "vkDestroyDescriptorUpdateTemplate",
+    "vkAcquireNextImage2KHR", "vkQueuePresentKHR",
 }
 # Structs whose members the generator cannot translate safely (pointers that
 # are valid only for some descriptor types, GPU-specific data).
-CUSTOM_STRUCTS = {"VkWriteDescriptorSet", "VkPipelineCacheCreateInfo"}
+CUSTOM_STRUCTS = {"VkWriteDescriptorSet", "VkPipelineCacheCreateInfo", "VkDescriptorUpdateTemplateCreateInfo",
+                  "VkPushDescriptorSetWithTemplateInfo"}
 QF_NAMES = {"queueFamilyIndex", "srcQueueFamilyIndex", "dstQueueFamilyIndex"}
+TRANSITION_LAYOUTS = {"oldLayout", "newLayout", "initialLayout", "finalLayout"}
 ADDRESS_TYPES = {"VkDeviceAddress", "VkDeviceOrHostAddressKHR", "VkDeviceOrHostAddressConstKHR",
                  "VkStridedDeviceAddressRegionKHR", "VkDeviceOrHostAddressConstAMDX"}
 
@@ -119,6 +154,9 @@ def needs(s, stack=()):
     r = False
     for m in structs[s]:
         t = canon(m.type)
+        if t == "VkImageLayout" and m.name in TRANSITION_LAYOUTS:
+            r = True
+            break
         if is_handle(t) or m.name in QF_NAMES or m.name in ("pQueueFamilyIndices", "memoryTypeIndex"):
             r = True
         elif t in structs and needs(t, stack + (s,)):
@@ -172,6 +210,10 @@ def emit_member(s, m):
     if m.name == "sType":
         return None
     if m.ptr == 0:
+        if m.name == "basePipelineHandle" and s in ("VkGraphicsPipelineCreateInfo", "VkComputePipelineCreateInfo"):
+            return "  d.basePipelineHandle = is_derivative(d) ? c.h(d.basePipelineHandle) : VK_NULL_HANDLE;"
+        if t == "VkImageLayout" and m.name in TRANSITION_LAYOUTS:
+            return "  %s = c.layout(%s);" % (d, d)
         if is_handle(t):
             if m.array:
                 return "  for (size_t i = 0; i < %s; ++i) %s[i] = c.h(%s[i]);" % (m.array, d, d)
@@ -187,13 +229,12 @@ def emit_member(s, m):
         return None
     if m.ptr == 1 and m.const:
         cnt = len_expr(m.len, "d.")
+        if m.name == "pQueueFamilyIndices" and any(x.name == "sharingMode" for x in structs[s]):
+            return "  c.sharing(d.sharingMode, d.queueFamilyIndexCount, d.pQueueFamilyIndices);"
         if is_handle(t) or m.name == "pQueueFamilyIndices" or (t in xlate_set and (needs(t) or has_stype(t))):
             cond = None
             if m.noauto and cnt is not None:
-                names = [x.name for x in structs[s]]
-                if m.name == "pQueueFamilyIndices" and "sharingMode" in names:
-                    cond = "d.sharingMode == VK_SHARING_MODE_CONCURRENT"
-                elif s == "VkDescriptorSetLayoutBinding" and m.name == "pImmutableSamplers":
+                if s == "VkDescriptorSetLayoutBinding" and m.name == "pImmutableSamplers":
                     cond = ("d.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER || "
                             "d.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER")
                 elif s == "VkFramebufferCreateInfo" and m.name == "pAttachments":
@@ -201,9 +242,7 @@ def emit_member(s, m):
                 elif is_handle(t) or needs(t):
                     cond = "true"  # translated when present
             if cond:
-                if m.name == "pQueueFamilyIndices":
-                    call = "c.qfarr(%s, %s)" % (d, cnt)
-                elif is_handle(t):
+                if is_handle(t):
                     call = "c.harr(%s, %s)" % (d, cnt)
                 else:
                     call = "x_%s(c, %s, %s)" % (t, d, cnt)
@@ -266,6 +305,13 @@ for c in REG.find("commands"):
         continue
     commands.append((name, proto.find("type").text, params))
 
+# Extension-only callers may only use the KHR entry points. Give the
+# aliases their own dispatch and fallback slots.
+for c in REG.find("commands"):
+    if c.get("alias") in ALIASES and c.get("name") == c.get("alias") + "KHR":
+        _, ret, params = next(cmd for cmd in commands if cmd[0] == c.get("alias"))
+        commands.append((c.get("name"), ret, params))
+
 
 def decl(p):
     t = p.type
@@ -278,6 +324,10 @@ def decl(p):
 def categorize(name, ret, params):
     if name in CUSTOM:
         return "custom"
+    # Only the primary owns WSI objects. Offscreen images on the other
+    # members have no swapchain handle for presentation or display controls.
+    if any(canon(p.type) in ("VkSwapchainKHR", "VkReleaseSwapchainImagesInfoKHR") for p in params):
+        return "gpu0"
     last = params[-1]
     if any(canon(p.type) in ADDRESS_TYPES or (canon(p.type) in structs and has_address(p.type)) for p in params):
         return "gpu0"
@@ -342,11 +392,21 @@ for idx, (name, ret, params) in enumerate(commands):
     sig = ", ".join(decl(p) for p in params)
     names = ", ".join(p.name for p in params)
     first = params[0].name
+    base = name[:-3] if name.endswith("KHR") and name[:-3] in ALIASES else name
     is_void = ret == "void"
     w = ["extern \"C\" VKAPI_ATTR %s VKAPI_CALL Vyr_%s(%s) {" % (ret, name, sig),
          "  Dev* d = dev_of(%s);" % first,
-         "  if (!d) return reinterpret_cast<PFN_%s>(g_fallback[%d])(%s);" % (name, idx, names)]
-    if cat == "destroy":
+         "  if (!d) return native_call<PFN_%s>(%d, %s);" % (name, idx, names)]
+    if base in GROUP_CREATE:
+        assert cat == "create" and len(params) == 4 and not params[-1].len
+        destroy = "vkDestroy" + params[-1].type[2:]
+        if name.endswith("KHR") and base != "vkCreateRenderPass2":
+            destroy += "KHR"
+        assert any(cmd[0] == destroy for cmd in commands)
+        w.append("  return create_group(d, %s, %s, %s," % tuple(p.name for p in params[1:]))
+        w.append("                      &VkFns::%s, &VkFns::%s, x_%s);" % (name, destroy, params[1].type))
+        w.append("}")
+    elif cat == "destroy":
         obj_type = None
         for p in params[1:]:
             if is_handle(p.type) and p.type not in DISPATCH or p.type == "VkCommandBuffer":
@@ -360,16 +420,23 @@ for idx, (name, ret, params) in enumerate(commands):
         if obj_type is not None:
             cnt = len_expr(obj_type.len, "") if obj_type.ptr else None
             if obj_type.type == "VkCommandBuffer":
-                w.append("    for (uint64_t i = 0; i < %s; ++i) d->derase(%s[i]);" % (cnt or "1", obj_type.name))
+                w.append("    d->forget(commandPool, commandBufferCount, pCommandBuffers);")
             elif obj_type.ptr:
                 w.append("    for (uint64_t i = 0; i < %s; ++i) d->erase(HT_%s, reinterpret_cast<uint64_t>(%s[i]));" % (
                     cnt or "1", canon(obj_type.type), obj_type.name))
             else:
                 w.append("    d->erase(HT_%s, reinterpret_cast<uint64_t>(%s));" % (canon(obj_type.type), obj_type.name))
+        if name in ("vkDestroyDescriptorPool", "vkDestroyCommandPool"):
+            w.append("    d->forget(%s);" % obj_type.name)
+        if base == "vkDestroyDescriptorUpdateTemplate":
+            w.append("    std::lock_guard lk(d->mem_mu);")
+            w.append("    d->templates.erase(descriptorUpdateTemplate);")
         w.append("  }")
         w.append("  %sd->fn[0].%s(%s);" % ("" if is_void else "return ", name, names))
         w.append("}")
     elif cat == "mirror":
+        if base in ("vkUpdateDescriptorSetWithTemplate", "vkCmdPushDescriptorSetWithTemplate"):
+            args[-1] = "translate_template_data(c, descriptorUpdateTemplate, pData)"
         if is_void:
             w.append("  d->fn[0].%s(%s);" % (name, names))
             w.append("  if (!d->mirror) return;")
@@ -379,11 +446,23 @@ for idx, (name, ret, params) in enumerate(commands):
         w.append("  ArenaScope as;")
         w.append("  for (int g = 1; g < d->n; ++g) {")
         w.append("    Ctx c{d, g, &arena()};")
+        if params[0].type == "VkQueue":
+            w.append("    VkQueue member_queue = %s;" % args[0])
+            if not is_void:
+                w.append("    if (!member_queue) return VK_ERROR_DEVICE_LOST;")
+            else:
+                w.append("    if (!member_queue) { vlog(\"%s: missing member queue\"); return; }" % name)
+            w.append("    auto lock = d->lock_queue(g, member_queue);")
+            args[0] = "member_queue"
+        elif name == "vkDeviceWaitIdle":
+            w.append("    std::lock_guard lock(d->acquire_mu[g]);")
         if is_void:
             w.append("    d->fn[g].%s(%s);" % (name, ", ".join(args)))
         else:
             w.append("    VkResult rg = d->fn[g].%s(%s);" % (name, ", ".join(args)))
             w.append("    if (rg < 0) vlog(\"%s failed on GPU%%d: %%d\", g, rg);" % name)
+            if name in SYNC_RESULTS:
+                w.append("    if (rg != VK_SUCCESS) return rg;")
         w.append("  }")
         if not is_void:
             w.append("  return r;")
@@ -391,7 +470,6 @@ for idx, (name, ret, params) in enumerate(commands):
     elif cat == "create":
         out_p = params[-1]
         cnt = len_expr(out_p.len, "") if out_p.len else "1"
-        ci = next((p.name for p in params[1:-1] if p.ptr == 1 and p.const and canon(p.type) in structs), "nullptr")
         args_g = args[:-1] + ["tmp"]
         w.append("  VkResult r = d->fn[0].%s(%s);" % (name, names))
         w.append("  if (r < 0 || !d->mirror) return r;")
@@ -410,8 +488,6 @@ for idx, (name, ret, params) in enumerate(commands):
             w.append("      if (%s[i] && tmp[i]) d->put(HT_%s, g, reinterpret_cast<uint64_t>(%s[i]), "
                      "reinterpret_cast<uint64_t>(tmp[i]));" % (out_p.name, canon(out_p.type), out_p.name))
         w.append("  }")
-        w.append("  after_create(d, \"%s\", %s, %s, reinterpret_cast<uint64_t>(%s[0]));" % (
-            name, first if params[0].type == "VkDevice" else "d->dev[0]", ci, out_p.name))
         w.append("  return r;")
         w.append("}")
     out.append("\n".join(w) + "\n")
@@ -424,6 +500,9 @@ for name, idx in wrapped:
 out.append("};\n")
 
 unsafe = {n for n, r, p in commands if categorize(n, r, p) == "gpu0" and re.match(r"vk(Cmd|Create|Build|Copy|Write|Convert)", n)}
+# A latency sleep asynchronously signals a timeline semaphore on the
+# presentation device. There is no matching operation on an offscreen GPU.
+unsafe.add("vkLatencySleepNV")
 hidden = set()
 for ext in REG.find("extensions"):
     for req in ext.findall("require"):
@@ -437,7 +516,7 @@ types.append("  kHandleTypes\n};\ntemplate <class T>\nconstexpr HandleType handl
 for h in nd_handles:
     types.append("template <>\nconstexpr HandleType handle_type<%s>() { return HT_%s; }\n" % (h, h))
 types.append("constexpr int kCommands = %d;\n" % len(commands))
-types.append("// Extensions requiring a command whose arguments cannot be translated (device addresses).\n")
+types.append("// Extensions requiring commands that cannot be mirrored safely.\n")
 types.append("inline const char* const kHiddenExtensions[] = {\n%s};\n" % "".join("  \"%s\",\n" % e for e in sorted(hidden)))
 types.append("extern const char* const kCommandNames[kCommands];\n")
 types.append("struct VkFns {\n")

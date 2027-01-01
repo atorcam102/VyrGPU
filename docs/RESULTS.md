@@ -446,6 +446,35 @@ Time for 30 frames: 621.8 ms native on the RTX 5070 Ti, 3157.9 ms in
 broadcast (MEASURED). Every command runs twice, and every coherent mapping
 is copied before each submission.
 
+These runs predate the changes to synchronization, queue mapping, resource
+lifetimes and presentation. The hashes above are historical baselines.
+The new checks have been compiled only.
+
+Run `python tests/run_vk_sync.py` after a clean build on a PC with distinct
+discrete GPU models. It first runs `vk_wait_tests` for wait aggregation,
+queue matching, present submission order and template layouts. The
+offscreen `vk_spin --sync` path requires `VK_KHR_timeline_semaphore`
+and `VK_KHR_synchronization2`. It keeps one instance alive through two
+more create/destroy cycles, checks group ownership and then renders
+using the first instance. It exercises mixed KHR and core calls through
+both instance and device lookups, events, partial mappings, descriptor
+pool reuse and a graphics pipeline batch. The output lists optional KHR
+mapping, copy and template paths. It also reports the memory types used
+for two disjoint flush and invalidate ranges in a partial map. This path
+prefers non-coherent host-visible memory and uses coherent memory where
+necessary. The runner checks the invalidated lengths and partial buffer
+contents, then compares each member's final frame and ordered run hash
+with its own native rendering. The first GPU also runs through the shim
+with `VYR_VULKAN=0` to check the native dispatch path. Only pixel bytes
+contribute to frame hashes.
+
+Windowed presentation still needs hardware verification. Check present
+fences with and without wait semaphores, resize and out-of-date surfaces,
+image release, presentation waits and HDR metadata where supported.
+Sparse bindings, non-coherent memory on devices that expose it and
+driver failures also need hardware verification.
+There are no new performance measurements.
+
 ### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)
 
 Source: github.com/microsoft/DirectX-Graphics-Samples at commit `68a2b1e9`, D3D12HelloWorld.

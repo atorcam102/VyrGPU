@@ -131,7 +131,7 @@ EXPORTS
   vkCreateSamplerYcbcrConversion=Vyr_vkCreateSamplerYcbcrConversion
   vkCreateSemaphore=Vyr_vkCreateSemaphore
   vkCreateShaderModule=Vyr_vkCreateShaderModule
-  vkCreateSharedSwapchainsKHR=Vyr_vkCreateSharedSwapchainsKHR
+  vkCreateSharedSwapchainsKHR=Vyr_vk_vkCreateSharedSwapchainsKHR
   vkCreateSwapchainKHR=Vyr_vkCreateSwapchainKHR
   vkCreateWin32SurfaceKHR=Vyr_vk_vkCreateWin32SurfaceKHR
   vkDestroyBuffer=Vyr_vkDestroyBuffer
@@ -146,7 +146,7 @@ EXPORTS
   vkDestroyFramebuffer=Vyr_vkDestroyFramebuffer
   vkDestroyImage=Vyr_vkDestroyImage
   vkDestroyImageView=Vyr_vkDestroyImageView
-  vkDestroyInstance=Vyr_vk_vkDestroyInstance
+  vkDestroyInstance=Vyr_vkDestroyInstance
   vkDestroyPipeline=Vyr_vkDestroyPipeline
   vkDestroyPipelineCache=Vyr_vkDestroyPipelineCache
   vkDestroyPipelineLayout=Vyr_vkDestroyPipelineLayout
@@ -194,7 +194,7 @@ EXPORTS
   vkGetDisplayPlaneCapabilities2KHR=Vyr_vk_vkGetDisplayPlaneCapabilities2KHR
   vkGetDisplayPlaneCapabilitiesKHR=Vyr_vk_vkGetDisplayPlaneCapabilitiesKHR
   vkGetDisplayPlaneSupportedDisplaysKHR=Vyr_vk_vkGetDisplayPlaneSupportedDisplaysKHR
-  vkGetEventStatus=Vyr_vk_vkGetEventStatus
+  vkGetEventStatus=Vyr_vkGetEventStatus
   vkGetFenceStatus=Vyr_vkGetFenceStatus
   vkGetImageMemoryRequirements=Vyr_vkGetImageMemoryRequirements
   vkGetImageMemoryRequirements2=Vyr_vkGetImageMemoryRequirements2
@@ -238,7 +238,7 @@ EXPORTS
   vkGetQueryPoolResults=Vyr_vk_vkGetQueryPoolResults
   vkGetRenderAreaGranularity=Vyr_vk_vkGetRenderAreaGranularity
   vkGetRenderingAreaGranularity=Vyr_vk_vkGetRenderingAreaGranularity
-  vkGetSemaphoreCounterValue=Vyr_vk_vkGetSemaphoreCounterValue
+  vkGetSemaphoreCounterValue=Vyr_vkGetSemaphoreCounterValue
   vkGetSwapchainImagesKHR=Vyr_vkGetSwapchainImagesKHR
   vkInvalidateMappedMemoryRanges=Vyr_vkInvalidateMappedMemoryRanges
   vkMapMemory=Vyr_vkMapMemory

@@ -21,7 +21,8 @@ SDK = os.environ.get("VULKAN_SDK", r"C:\VulkanSDK\1.4.363.0")
 
 # Exports implemented by the shim; every other export jumps to the real loader.
 WRAPPED = {
-    "vkGetInstanceProcAddr", "vkGetDeviceProcAddr", "vkEnumeratePhysicalDevices", "vkEnumeratePhysicalDeviceGroups",
+    "vkGetInstanceProcAddr", "vkGetDeviceProcAddr", "vkDestroyInstance", "vkEnumeratePhysicalDevices",
+    "vkEnumeratePhysicalDeviceGroups",
     "vkGetPhysicalDeviceProperties", "vkGetPhysicalDeviceProperties2", "vkGetPhysicalDeviceFeatures",
     "vkGetPhysicalDeviceFeatures2", "vkEnumerateDeviceExtensionProperties", "vkCreateDevice", "vkDestroyDevice",
     "vkGetPhysicalDeviceMemoryProperties", "vkGetPhysicalDeviceMemoryProperties2",

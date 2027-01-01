@@ -60,10 +60,15 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ⏳ `vyr_manager` GUI and installer package; Blender Cycles and AI runtime configuration (multi-GPU natively supported there)
 - 🟡 Vulkan: app-local `vulkan-1.dll` shim, stage 1 ✅. The two discrete GPUs show as one "VyrGPU Virtual Graphics Adapter" with intersected features, extensions and limits. A shadow device is created on GPU1, and `vkcube` and `vulkaninfo` run unmodified. All work still executes on GPU0
 - ✅ Vulkan stage 2 (`VYR_MODE=broadcast`): every object is mirrored on the other GPUs with per-type handle maps, and every submission runs on all of them.
-  - Generated from `vk.xml`: 585 core device commands and 1166 struct translators, with queue family and memory type indices and pNext chains translated.
+  - Generated from `vk.xml`: 585 device commands, 40 KHR aliases and 1167 struct translators,
+    including queue family and memory type indices and pNext chains.
   - Verified with `vk_spin`: each GPU's frames inside the mirror are identical to its native frames (30 / 30).
   - `vkcube` runs 600 frames with swapchain twins.
   - Tested with the RTX 2060 (32 / 32 readbacks bit-identical to the RTX 5070 Ti) and, cross-vendor, with the AMD integrated GPU.
+- 🟡 Vulkan stage 2 corrections pending verification with `python tests/run_vk_sync.py` on two GPUs.
+  These cover instance isolation, pass-through dispatch, mirrored waits, queue matching, partial flush
+  and invalidation, resource creation and templates.
+  Recheck swapchain enumeration, acquisition, present fences, image release and resize in a windowed application.
 - ⏳ Vulkan stage 3: AFR with cross-GPU present, data replay as in D3D12
 - ⏳ Vulkan: intersect extension property structs (two booleans differ today)
 - ⏳ Vulkan: dirty-range tracking for coherent mapped memory (today copied whole before every submission)
