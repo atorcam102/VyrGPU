@@ -40,8 +40,10 @@ Every number below is **MEASURED** unless tagged **ESTIMATED**. Raw data is in
 
 **Pending hardware verification.** The measurements below predate the
 allocation, transfer and counter fixes. Run `build/bin/logical_space_checks.exe`
-on two idle discrete GPUs to check placement across allocations, transfers
-and timestamp batches. Then check a sub-MiB page, a partial page and
+on two idle discrete GPUs to check placement across allocations, transfers,
+timestamp batches and kernels over zero to eight words. The kernel checks
+compare sums and guard words across a 32-bit index carry.
+Then check a sub-MiB page, a partial page and
 interleaved pages without overwriting the historical reports.
 
 ```powershell

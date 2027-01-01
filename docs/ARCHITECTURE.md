@@ -69,6 +69,13 @@ Callers serialize changes to the space. The cross-adapter channel checks
 buffer ownership and offsets, serializes slot reuse, and stops accepting
 copies after a partial submission.
 
+The fill, verify, AXPY and reduction kernels process full vectors and
+handle up to three remaining 32-bit words with scalar accesses. Empty
+ranges record no dispatch. Raw UAV addresses must be aligned to 16 bytes.
+Each binding can address up to 4 GiB because HLSL uses 32-bit byte offsets.
+Larger logical allocations use multiple bindings. Pattern indices can span
+64 bits. Generated hash inputs must fit in 32 bits.
+
 Automatic capacity calibration uses a heuristic. A page reading below
 four times the theoretical PCIe payload rate is treated as nonlocal.
 The tool lowers that GPU's limit and retries a maximum-size allocation.

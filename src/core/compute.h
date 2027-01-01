@@ -1,7 +1,7 @@
 // VyrGPU - verifiable compute kernels used by the feasibility tests.
 //
 // All kernels operate on raw buffers bound as root UAVs and use grid-stride
-// loops, so the same pipeline can process any range of a logical allocation.
+// loops. A binding can address up to 4 GiB using 32-bit byte offsets.
 #pragma once
 
 #include "core/gpu.h"
@@ -25,18 +25,20 @@ class ComputeKernels {
  public:
   explicit ComputeKernels(Gpu& gpu);
 
-  // Records the kernel into `list`. u0/u1 are GPU virtual addresses of raw buffers.
+  // Records the kernel into `list`. Bind aligned raw UAVs large enough for
+  // the specified words. Vector kernels take a vector count in c[0] and
+  // zero to three remaining words in c[4]. Empty ranges record no work.
   void dispatch(ID3D12GraphicsCommandList* list, Kernel k, D3D12_GPU_VIRTUAL_ADDRESS u0,
                 D3D12_GPU_VIRTUAL_ADDRESS u1, const KernelArgs& args, uint32_t work_items) const;
 
   // Convenience wrappers ---------------------------------------------------
-  // nwords must be a multiple of 4.
+  // The pattern uses 64-bit logical indices, including for partial vectors.
   void fill(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS dst, uint64_t nwords, uint64_t base_word,
             uint32_t seed) const;
   // result: [0] mismatches, [1] checksum (sum of words mod 2^32)
   void verify(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS src, D3D12_GPU_VIRTUAL_ADDRESS result,
               uint64_t nwords, uint64_t base_word, uint32_t seed) const;
-  // If src == 0 the element index (plus base) is used as input.
+  // If src == 0 the generated index (base plus offset) must fit in uint32_t.
   void hash_work(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS dst, D3D12_GPU_VIRTUAL_ADDRESS src,
                  uint64_t n, uint64_t base_index, uint32_t iters) const;
   // dst[i] = iterate(dst[i] ^ src[i], iters)

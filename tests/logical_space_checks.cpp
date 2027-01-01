@@ -78,6 +78,81 @@ void check_placement(const std::vector<Gpu*>& pair) {
           "Proportional placement ignored earlier allocations");
 }
 
+void check_kernel_ranges(Gpu& gpu) {
+  constexpr uint32_t count = 8, bytes = count * sizeof(uint32_t), seed = 73, guard = 0xDEADBEEFu;
+  constexpr uint64_t base = uint64_t(UINT32_MAX) - 2;  // carry into the upper half of the logical index
+  constexpr auto flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  ComputeKernels kernels(gpu);
+  CmdContext cmd(gpu.device(), gpu.direct());
+  auto x = gpu.create_buffer(bytes, D3D12_HEAP_TYPE_DEFAULT, flags);
+  auto y = gpu.create_buffer(bytes, D3D12_HEAP_TYPE_DEFAULT, flags);
+  auto counters = gpu.create_buffer(bytes, D3D12_HEAP_TYPE_DEFAULT, flags);
+  auto upload = gpu.create_buffer(3 * bytes, D3D12_HEAP_TYPE_UPLOAD);
+  auto readback = gpu.create_buffer(2 * bytes, D3D12_HEAP_TYPE_READBACK);
+  auto a = x->GetGPUVirtualAddress(), b = y->GetGPUVirtualAddress(), c = counters->GetGPUVirtualAddress();
+  auto* l = cmd.list();
+  expect_rejection("offset overflow", [&] { kernels.fill(l, a, (1ull << 30) + 1, 0, seed); });
+  expect_rejection("offset overflow", [&] { kernels.hash_pair(l, a, b, UINT64_MAX, 1); });
+  expect_rejection("pattern index overflow", [&] { kernels.verify(l, a, c, 2, UINT64_MAX, seed); });
+  expect_rejection("generated index overflow", [&] { kernels.hash_work(l, b, 0, 2, UINT32_MAX, 1); });
+  expect_rejection("unaligned", [&] { kernels.reduce_sum(l, a, c + 4, 1); });
+  expect_rejection("missing", [&] { kernels.axpy(l, b, 0, 1); });
+
+  D3D12_RANGE none{0, 0}, written{0, 3 * bytes}, read{0, 2 * bytes};
+  void* mapped = nullptr;
+  VYR_CHECK(upload->Map(0, &none, &mapped));
+  auto* input = static_cast<uint32_t*>(mapped);
+  for (uint32_t i = 0; i < count; ++i) {
+    input[i] = i + 1;
+    input[count + i] = guard;
+    input[2 * count + i] = 0;
+  }
+  upload->Unmap(0, &written);
+  for (uint32_t n = 0; n <= count; ++n) {
+    cmd.begin();
+    l->CopyBufferRegion(x.Get(), 0, upload.Get(), 0, bytes);
+    l->CopyBufferRegion(y.Get(), 0, upload.Get(), bytes, bytes);
+    l->CopyBufferRegion(counters.Get(), 0, upload.Get(), 2 * bytes, bytes);
+    for (auto* r : {x.Get(), y.Get(), counters.Get()}) {
+      auto barrier = transition(r, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+      l->ResourceBarrier(1, &barrier);
+    }
+    auto order = uav_barrier();
+    kernels.fill(l, b, n, base, seed);
+    l->ResourceBarrier(1, &order);
+    kernels.verify(l, b, c, n, base, seed);
+    l->ResourceBarrier(1, &order);
+    kernels.axpy(l, b, a, n);
+    l->ResourceBarrier(1, &order);
+    kernels.reduce_sum(l, b, c + 16, n);
+    for (auto* r : {y.Get(), counters.Get()}) {
+      auto barrier = transition(r, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+      l->ResourceBarrier(1, &barrier);
+    }
+    l->CopyBufferRegion(readback.Get(), 0, y.Get(), 0, bytes);
+    l->CopyBufferRegion(readback.Get(), bytes, counters.Get(), 0, bytes);
+    cmd.submit_and_wait();
+    VYR_CHECK(readback->Map(0, &read, &mapped));
+    auto* out = static_cast<const uint32_t*>(mapped);
+    bool ok = out[count] == 0;
+    uint32_t sum = 0, reduced = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+      if (i >= n) {
+        ok &= out[i] == guard;
+        continue;
+      }
+      const uint32_t word = pattern_word(base + i, seed);
+      const uint32_t expected = word + 3 * (i + 1);
+      ok &= out[i] == expected;
+      sum += word;
+      reduced += expected;
+    }
+    ok &= out[count + 1] == sum && out[count + 4] == reduced;
+    readback->Unmap(0, &none);
+    require(ok, "Incorrect partial-vector result, checksum or guard word");
+  }
+}
+
 void check_timestamps(Gpu& gpu) {
   GpuTimer timer(gpu, gpu.direct(), 2);
   CmdContext cmd(gpu.device(), gpu.direct());
@@ -168,7 +243,10 @@ int main() {
     if (!ensure_gpus_idle(gpus, false)) return 2;
     const std::vector<Gpu*> pair{gpus[0].get(), gpus[1].get()};
     check_placement(pair);
-    for (auto* gpu : pair) check_timestamps(*gpu);
+    for (auto* gpu : pair) {
+      check_kernel_ranges(*gpu);
+      check_timestamps(*gpu);
+    }
     check_transfers(pair);
     std::puts("Logical space and bidirectional transfer checks passed");
     return 0;
