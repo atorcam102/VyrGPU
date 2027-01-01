@@ -476,6 +476,35 @@ Two layer fixes came out of this test:
 
 ## 5. PCIe model (`vyr_model` → `pcie_model.json`)
 
+**Pending verification.** The data below predates the stricter report
+reader, final-buffer checks and guarded queue fix. The diagnostic ramp-up
+now includes the first cold transfer and time between submissions. No
+measurements have been replaced. After a clean build, run the offline
+checks on temporary copies of the checked-in reports. The checks include
+inconsistent medians, stale link rates, invalid chunk totals and output
+paths that could overwrite an input. Previously recorded GPU shares and
+DAG transfer times could refer to the final repetition even when another
+repetition supplied the median. New reports pair these values explicitly.
+
+```powershell
+py -3 tests/run_model_checks.py
+```
+
+For a separate hardware run, use an empty output directory and stop on
+any nonzero exit. These commands exercise the two-GPU path without
+replacing the historical files.
+
+```powershell
+New-Item -ItemType Directory build/measurements -ErrorAction Stop
+.\build\bin\vyr_probe.exe --quick --out build/measurements/topology.json
+.\build\bin\vyr_compute.exe --reps 1 --only resident_hash --topology build/measurements/topology.json --out build/measurements/compute_aggregation.json
+.\build\bin\vyr_model.exe --dir build/measurements
+```
+
+Check `verified_bytes_per_buffer`, `all_verified`, GPU order and the actual
+link source. A quick check is insufficient to update performance claims.
+The guarded queue tail also needs a run on three or more discrete GPUs.
+
 Generated after the clean re-run. Assumption: target-link bandwidth = measured
 x1 efficiency (81%) × theoretical bandwidth, capped at the chipset uplink
 (PCIe 4.0 x4 ≈ 6.7 GB/s payload) for chipset slots. **ESTIMATED** for x4/x8/x16.

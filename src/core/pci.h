@@ -2,9 +2,8 @@
 //
 // Link generation/width are read from the PnP property store (the same
 // values the Windows PCI bus driver reads from the PCIe capability registers),
-// so the code works for any vendor and any link configuration (x1..x16,
-// Gen1..Gen6+). The DXGI adapter is matched to its PnP node through the
-// D3DKMT adapter address (bus/device/function).
+// so the code works across vendors. The DXGI adapter is matched to its
+// PnP node through the D3DKMT adapter address (bus/device/function).
 #pragma once
 
 #include "core/common.h"
@@ -19,7 +18,7 @@ struct PciNode {
 struct PciInfo {
   bool valid = false;
   uint32_t bus = 0, device = 0, function = 0;
-  uint32_t gen_current = 0, gen_max = 0;      // PCIe generation (1..6)
+  uint32_t gen_current = 0, gen_max = 0;      // PCIe generation
   uint32_t width_current = 0, width_max = 0;  // lanes
   std::string instance_id;
   std::vector<PciNode> upstream;  // parent chain up to the root complex
@@ -29,11 +28,13 @@ struct PciInfo {
   uint32_t live_gen = 0, live_width = 0;
   std::string live_source;
 
-  uint32_t effective_gen() const { return live_gen ? live_gen : gen_current; }
-  uint32_t effective_width() const { return live_width ? live_width : width_current; }
+  // Never combine fields from different observations.
+  bool has_live_link() const;
+  uint32_t effective_gen() const { return has_live_link() ? live_gen : gen_current; }
+  uint32_t effective_width() const { return has_live_link() ? live_width : width_current; }
   double theoretical_bw_effective() const;
 
-  // Theoretical unidirectional payload bandwidth (bytes/s) after line coding.
+  // Theoretical unidirectional rate after coding (bytes/s), zero if unknown.
   double theoretical_bw_current() const;
   double theoretical_bw_max() const;
   std::string link_string() const;

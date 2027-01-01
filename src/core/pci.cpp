@@ -19,23 +19,32 @@ double pcie_lane_bandwidth(uint32_t gen) {
     case 3: return 8.0e9 * 128.0 / 130.0 / 8.0;
     case 4: return 16.0e9 * 128.0 / 130.0 / 8.0;
     case 5: return 32.0e9 * 128.0 / 130.0 / 8.0;
-    case 6: return 64.0e9 * 242.0 / 256.0 / 8.0;  // PAM4 + FLIT mode
-    default:
-      if (gen > 6) return pcie_lane_bandwidth(6) * double(1u << (gen - 6));
-      return 0.0;
+    // FLIT mode. Count TLP and DLP bytes, excluding CRC and FEC.
+    case 6: return 64.0e9 * 242.0 / 256.0 / 8.0;
+    case 7: return 128.0e9 * 242.0 / 256.0 / 8.0;
+    default: return 0.0;
   }
 }
 
-double PciInfo::theoretical_bw_current() const { return pcie_lane_bandwidth(gen_current) * width_current; }
-double PciInfo::theoretical_bw_effective() const {
-  return pcie_lane_bandwidth(effective_gen()) * effective_width();
+static double link_rate(uint32_t gen, uint32_t width) {
+  switch (width) {
+    case 1: case 2: case 4: case 8: case 12: case 16: case 32:
+      return pcie_lane_bandwidth(gen) * width;
+    default: return 0.0;
+  }
 }
-double PciInfo::theoretical_bw_max() const { return pcie_lane_bandwidth(gen_max) * width_max; }
+
+bool PciInfo::has_live_link() const { return link_rate(live_gen, live_width) > 0; }
+double PciInfo::theoretical_bw_current() const { return link_rate(gen_current, width_current); }
+double PciInfo::theoretical_bw_effective() const {
+  return has_live_link() ? link_rate(live_gen, live_width) : theoretical_bw_current();
+}
+double PciInfo::theoretical_bw_max() const { return link_rate(gen_max, width_max); }
 
 std::string PciInfo::link_string() const {
-  if (!valid) return "unknown";
+  if (!valid || !theoretical_bw_effective()) return "unknown";
   char buf[192];
-  if (live_gen)
+  if (has_live_link())
     std::snprintf(buf, sizeof(buf), "Gen%u x%u live via %s (PnP Gen%u x%u, max Gen%u x%u, %.2f GB/s theoretical)",
                   live_gen, live_width, live_source.c_str(), gen_current, width_current, gen_max, width_max,
                   theoretical_bw_effective() / 1e9);
@@ -136,11 +145,14 @@ int gpu_utilization(const PciInfo& info, uint32_t vendor_id) {
   void* dev = nullptr;
   if (by_bus(bus, &dev) != 0) return -1;
   Util u{};
-  if (util(dev, &u) != 0) return -1;
+  if (util(dev, &u) != 0 || u.gpu > 100) return -1;
   return int(u.gpu);
 }
 
 void refresh_live_link(PciInfo& info, uint32_t vendor_id) {
+  // A transient failure must not make an older measurement look current.
+  info.live_gen = info.live_width = 0;
+  info.live_source.clear();
   if (!info.valid || vendor_id != 0x10DE) return;
   // NVML ships with the NVIDIA display driver (System32\nvml.dll).
   static HMODULE m = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -159,7 +171,7 @@ void refresh_live_link(PciInfo& info, uint32_t vendor_id) {
   void* dev = nullptr;
   if (by_bus(bus, &dev) != 0) return;
   unsigned g = 0, w = 0;
-  if (gen(dev, &g) == 0 && width(dev, &w) == 0) {
+  if (gen(dev, &g) == 0 && width(dev, &w) == 0 && link_rate(g, w) > 0) {
     info.live_gen = g;
     info.live_width = w;
     info.live_source = "NVML";

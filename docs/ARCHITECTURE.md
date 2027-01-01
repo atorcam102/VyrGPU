@@ -38,7 +38,11 @@
 * DXGI adapter → PnP node through the D3DKMT adapter address (bus/device/function);
   link generation/width from `DEVPKEY_PciDevice_*` (vendor neutral), live
   link from NVML when available. PnP values can show the idle state, for
-  example Gen1 on the 2060.
+  example Gen1 on the 2060. Each refresh clears the old live state. Link
+  rates require a complete generation and width pair from the same source.
+  Unrecognized rates return zero and cannot be used to scale measurements.
+  The idle guard requires a utilization reading for NVIDIA devices and warns
+  when it cannot check other vendors.
 * Upstream chain (root port, chipset switch), D3D12 caps, CUDA peer matrix.
 * Measured paths, each fitted to `t = latency + bytes/bandwidth`:
   * H2D/D2H from **guaranteed system memory** (CUSTOM heap, L0), because the
@@ -47,6 +51,43 @@
   * cross-adapter (pipelined shared-heap channel) and CPU-staged paths for
     every GPU pair.
 * No constant assumes x1: a different slot only changes the measurements.
+* `vyr_probe` assigns a different data pattern to each source. It checks
+  the local verification counter and the final full buffer from each
+  cross-adapter and CPU-staged series. Verification and destination resets
+  are outside copy timings. Each check covers the last buffer of the series.
+
+### Measurement reports and projections
+
+`vyr_compute --topology <path>` reads a specific probe report. A present
+profile must match the enumerated GPU names, order and known PCI addresses.
+The estimated PCIe fallback applies only when the default profile is absent.
+The guarded schedule keeps the worker with the lowest estimated chunk cost
+eligible until the queue is empty. The tool checks the submitted chunk and
+item totals on every repetition and reports verification failures on exit.
+The timing array preserves repetition order. `median_repetition` is the
+one-based index of the selected sample, using the upper median for even
+counts and stable ordering for ties. Per-GPU work, predicted cost and DAG
+transfer time come from that same repetition. A failure in any repetition
+still fails the run. `--only dag_full` and `--only dag_halo` select the two
+dependency cases separately. `--only dag_stencil` continues to select both.
+The DAG copies the neighbor prefix and local suffix into disjoint regions.
+Local inputs transition between copy source and UAV uses within the list.
+
+`vyr_model --dir <folder> --out <file>` requires both GPU directions.
+It models GPU0 and GPU1. Its optional compute and rendering reports must
+describe those two devices. When present, a failed or incomplete report
+stops the projection. Earlier reports can lack the aggregate success flag,
+so the model also checks individual runs, image hashes and work coverage.
+It recomputes speedups from the reported wall times, checks the median
+and transfer rates against their sources, and rejects captures made with
+`--queue-checks` because those runs include synchronous verification.
+Legacy reports can omit the repetition index and individual DAG timings.
+The model and compute tools reject output paths that alias input reports.
+JSON saves use a temporary file in the output directory and replace the
+destination only after the stream closes successfully.
+Only runs that actually distribute work across the pair count toward the
+best two-GPU result. AFR discounts the first frame assigned to GPU0.
+Frame transfer times and projected speed-ups are always ESTIMATED.
 
 ### Logical resource space (`logical_space.*`, `tools/vyr_vram`)
 One logical address range made of 256 MiB pages. Each page lives on one GPU

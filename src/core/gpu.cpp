@@ -141,24 +141,32 @@ std::vector<std::unique_ptr<Gpu>> enumerate_gpus(bool verbose, bool include_uma)
 bool ensure_gpus_idle(const std::vector<std::unique_ptr<Gpu>>& gpus, bool allow_busy, double wait_s, int threshold) {
   double t0 = now_sec();
   for (;;) {
-    bool idle = true;
+    bool busy = false, missing_nvml = false, unsupported = false;
     std::string report;
     for (auto& g : gpus) {
       int u = gpu_utilization(g->pci(), g->desc().VendorId);
       report += "gpu" + std::to_string(g->index()) + "=" + (u < 0 ? std::string("?") : std::to_string(u) + "%") + " ";
-      if (u > threshold) idle = false;
+      if (u < 0) {
+        if (g->desc().VendorId == 0x10DE) missing_nvml = true;
+        else unsupported = true;
+      } else if (u > threshold) busy = true;
     }
-    if (idle) {
-      std::printf("GPU utilisation before measuring: %s(idle)\n", report.c_str());
+    if (!busy && !missing_nvml) {
+      if (unsupported)
+        std::fprintf(stderr, "WARNING: GPU utilisation %s(idle state unverified for devices without NVML)\n",
+                     report.c_str());
+      else
+        std::printf("GPU utilisation before measuring: %s(idle)\n", report.c_str());
       return true;
     }
     if (allow_busy) {
-      std::printf("WARNING: GPUs busy (%s) - results will be contaminated (--allow-busy)\n", report.c_str());
+      std::fprintf(stderr, "WARNING: GPUs busy or unverified (%s). Discard these timings (--allow-busy)\n",
+                   report.c_str());
       return true;
     }
     if (now_sec() - t0 > wait_s) {
-      std::fprintf(stderr, "GPUs busy with other processes (%s): refusing to benchmark. Close the GPU workload or pass --allow-busy.\n",
-                   report.c_str());
+      std::fprintf(stderr, "Refusing to benchmark (%s). %s\n", report.c_str(),
+                   missing_nvml ? "Cannot confirm NVIDIA utilisation via NVML." : "Close the GPU workload first.");
       return false;
     }
     Sleep(1000);
