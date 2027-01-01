@@ -276,14 +276,10 @@ inline void set_next(void*& p, const void* v) { p = const_cast<void*>(v); }
 // Hand-written parts (vk_mirror_custom.cpp) called by generated code.
 void custom_VkWriteDescriptorSet(Ctx& c, VkWriteDescriptorSet& w);
 void custom_VkPipelineCacheCreateInfo(Ctx& c, VkPipelineCacheCreateInfo& ci);
-// vkGetInstanceProcAddr can publish extension trampolines while another
-// thread is dispatching to a non-virtual device.
-struct FallbackTable {
-  std::atomic<void*> slots[kCommands] = {};
-  void* operator[](size_t i) const { return slots[i].load(std::memory_order_acquire); }
-  void set(size_t i, void* entry) { slots[i].store(entry, std::memory_order_release); }
-};
-extern FallbackTable g_fallback;
+// Only DLL exports are process-wide. Instance-resolved extension pointers
+// cannot be shared between dispatchable handles from different instances.
+extern PFN_vkVoidFunction g_exports[kCommands];
+PFN_vkVoidFunction fallback(const void* dispatchable, int index);
 PFN_vkVoidFunction wrapped_fn(const char* name, int* index);
 
 }  // namespace vyrvk

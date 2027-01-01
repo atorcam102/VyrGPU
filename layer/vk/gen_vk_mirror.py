@@ -396,7 +396,7 @@ for idx, (name, ret, params) in enumerate(commands):
     is_void = ret == "void"
     w = ["extern \"C\" VKAPI_ATTR %s VKAPI_CALL Vyr_%s(%s) {" % (ret, name, sig),
          "  Dev* d = dev_of(%s);" % first,
-         "  if (!d) return reinterpret_cast<PFN_%s>(g_fallback[%d])(%s);" % (name, idx, names)]
+         "  if (!d) return native_call<PFN_%s>(%d, %s);" % (name, idx, names)]
     if base in GROUP_CREATE:
         assert cat == "create" and len(params) == 4 and not params[-1].len
         destroy = "vkDestroy" + params[-1].type[2:]

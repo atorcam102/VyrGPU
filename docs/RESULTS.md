@@ -456,15 +456,17 @@ queue matching, present submission order and template layouts. The
 offscreen `vk_spin --sync` path requires `VK_KHR_timeline_semaphore`
 and `VK_KHR_synchronization2`. It keeps one instance alive through two
 more create/destroy cycles, checks group ownership and then renders
-using the first instance. It
-exercises mixed KHR and core calls, events, partial mappings, descriptor
+using the first instance. It exercises mixed KHR and core calls through
+both instance and device lookups, events, partial mappings, descriptor
 pool reuse and a graphics pipeline batch. The output lists optional KHR
 mapping, copy and template paths. It also reports the memory types used
 for two disjoint flush and invalidate ranges in a partial map. This path
 prefers non-coherent host-visible memory and uses coherent memory where
 necessary. The runner checks the invalidated lengths and partial buffer
 contents, then compares each member's final frame and ordered run hash
-with its own native rendering. Only pixel bytes contribute to frame hashes.
+with its own native rendering. The first GPU also runs through the shim
+with `VYR_VULKAN=0` to check the native dispatch path. Only pixel bytes
+contribute to frame hashes.
 
 Windowed presentation still needs hardware verification. Check present
 fences with and without wait semaphores, resize and out-of-date surfaces,

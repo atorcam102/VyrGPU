@@ -14,7 +14,7 @@
 
 namespace vyrvk {
 
-FallbackTable g_fallback;
+PFN_vkVoidFunction g_exports[kCommands]{};
 
 const char* const kCommandNames[kCommands] = {
 #include "vk_mirror_names.inc"
@@ -68,13 +68,25 @@ ArenaScope::~ArenaScope() {
   if (--t_depth == 0) t_arena.reset();
 }
 
-// Loader entry point of a command, for handles of a device that is not virtual.
-void* fallback(const char* name) {
-  for (int i = 0; i < kCommands; ++i)
-    if (strcmp(kCommandNames[i], name) == 0) return g_fallback[i];
-  return nullptr;
+// A loader export is always safe to reuse. For extension calls reached
+// through the shim, resolve the command on the owning native device.
+template <class Fn, class Handle, class... Args>
+static auto native_call(int index, Handle h, Args... args) {
+  if (index >= 0) {
+    auto fn = reinterpret_cast<Fn>(g_exports[index] ? g_exports[index] : fallback(h, index));
+    if (fn) return fn(h, args...);
+  }
+  vlog("native device dispatch failed for %s", index < 0 ? "unknown command" : kCommandNames[index]);
+  if constexpr (!std::is_void_v<std::invoke_result_t<Fn, Handle, Args...>>) return VK_ERROR_DEVICE_LOST;
 }
-#define FB(name) reinterpret_cast<PFN_##name>(::vyrvk::fallback(#name))
+
+template <class Fn>
+static auto loader_entry(const char* name) {
+  int index = -1;
+  wrapped_fn(name, &index);
+  return [index](auto h, auto... args) { return native_call<Fn>(index, h, args...); };
+}
+#define FB(name) ::vyrvk::loader_entry<PFN_##name>(#name)
 }  // namespace vyrvk
 
 namespace vyrvk {

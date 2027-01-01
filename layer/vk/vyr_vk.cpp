@@ -399,6 +399,26 @@ VkResult fill_out(const std::vector<T>& v, uint32_t* count, T* out) {
 
 }  // namespace
 
+namespace vyrvk {
+PFN_vkVoidFunction fallback(const void* dispatchable, int index) {
+  // Only a non-mirrored device reached through vkGetInstanceProcAddr
+  // needs this path. Its extension command belongs to that device.
+  VkDevice owner = VK_NULL_HANDLE;
+  const void* key = *static_cast<const void* const*>(dispatchable);
+  {
+    auto& s = st();
+    std::lock_guard lk(s.mu);
+    for (const auto& [dev, info] : s.devices) {
+      if (info.mirror || *reinterpret_cast<const void* const*>(dev) != key) continue;
+      owner = dev;
+      break;
+    }
+  }
+  if (!owner) return nullptr;
+  return real<PFN_vkGetDeviceProcAddr>("vkGetDeviceProcAddr")(owner, kCommandNames[index]);
+}
+}  // namespace vyrvk
+
 // ===========================================================================
 // Wrapped exports
 extern "C" {
@@ -566,7 +586,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkD
   }
   auto create = real<PFN_vkCreateDevice>("vkCreateDevice");
   VkResult r = create(pd, ci, alloc, dev);
-  if (r != VK_SUCCESS || !group) return r;
+  if (r != VK_SUCCESS || (!group && !mirror_mode())) return r;
 
   auto qfp = real<PFN_vkGetPhysicalDeviceQueueFamilyProperties>("vkGetPhysicalDeviceQueueFamilyProperties");
   auto families = [&](VkPhysicalDevice p) {
@@ -595,6 +615,15 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkD
       *out = VK_NULL_HANDLE;
     }
   } pending{dev, alloc};
+  if (!group) {
+    // A native adapter can coexist with a broadcast device. Keep its
+    // dispatch key until vkDestroyDevice, even if it has no shadows.
+    auto& s = st();
+    std::lock_guard lk(s.mu);
+    s.devices.try_emplace(*dev);
+    pending.committed = true;
+    return VK_SUCCESS;
+  }
   const auto fam0 = families(pd);
   auto& info = pending.info;
   info.shadows.reserve(kMaxGpus);
@@ -781,11 +810,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Vyr_vkGetInstanceProcAddr(VkInstance in
   for (auto& [n, f] : kOwn)
     if (strcmp(name, n) == 0) return f;
   if (mirror_mode()) {
-    int idx = -1;
-    if (PFN_vkVoidFunction w = vyrvk::wrapped_fn(name, &idx)) {
-      vyrvk::g_fallback.set(idx, reinterpret_cast<void*>(r));
-      return w;
-    }
+    if (PFN_vkVoidFunction w = vyrvk::wrapped_fn(name, nullptr)) return w;
   }
   return r;
 }
@@ -795,7 +820,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Vyr_vkGetDeviceProcAddr(VkDevice dev, c
   if (!f || !name) return f;
   if (strcmp(name, "vkGetDeviceProcAddr") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetDeviceProcAddr);
   if (strcmp(name, "vkDestroyDevice") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkDestroyDevice);
-  if (mirror_mode() && vyrvk::dev_of(dev)) {
+  if (mirror_mode() && (vyrvk::dev_of(dev) || strcmp(name, "vkGetDeviceQueue") == 0 ||
+                        strcmp(name, "vkGetDeviceQueue2") == 0 || strcmp(name, "vkAllocateCommandBuffers") == 0)) {
     if (PFN_vkVoidFunction w = vyrvk::wrapped_fn(name, nullptr)) return w;
   }
   return f;
@@ -821,7 +847,7 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
     missing += !vyr_vk_tramp_table[i];
   }
   for (int i = 0; i < vyrvk::kCommands; ++i)
-    vyrvk::g_fallback.set(i, reinterpret_cast<void*>(GetProcAddress(g_real, vyrvk::kCommandNames[i])));
+    vyrvk::g_exports[i] = real<PFN_vkVoidFunction>(vyrvk::kCommandNames[i]);
   vlog("Vulkan shim loaded into %ls (pid %lu)%s", exe, GetCurrentProcessId(),
        missing ? ", some loader exports missing" : "");
   return TRUE;

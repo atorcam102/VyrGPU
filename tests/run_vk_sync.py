@@ -14,21 +14,27 @@ BUILD = Path(__file__).resolve().parents[1] / "build"
 FRAMES = 30
 
 
-def render(folder, gpu=None):
+def render(folder, gpu=None, passthrough=False):
     folder.mkdir()
     exe = shutil.copy2(BUILD / "bin" / "vk_spin.exe", folder)
     env = {k: v for k, v in os.environ.items() if not k.startswith("VYR_")}
     args = [exe, "--sync", "--frames", str(FRAMES)]
-    if gpu is None:
+    if gpu is None or passthrough:
         shutil.copy2(BUILD / "layer_bin" / "vulkan-1.dll", folder)
         env.update(VYR_MODE="broadcast", VYR_VK_VERIFY="1")
-    else:
+    if passthrough:
+        env["VYR_VULKAN"] = "0"
+    if gpu is not None:
         args.extend(["--gpu", gpu])
     run = subprocess.run(args, cwd=folder, env=env, capture_output=True, timeout=120,
                          encoding="utf-8", errors="replace")
     output = run.stdout + run.stderr
     print(output, end="")
     run.check_returncode()
+    if passthrough:
+        log = (folder / "vyrgpu.log").read_text(encoding="utf-8", errors="replace")
+        if "Vulkan shim loaded" not in log or "shadow device(s)" in log or "failed" in log:
+            raise SystemExit("Expected native dispatch through the disabled Vulkan shim")
     expected = gpu or "VyrGPU Virtual Graphics Adapter"
     if (f"GPU: {expected}" not in output.splitlines() or "Instance isolation and group checks passed" not in output
             or "Queue, fence, event and timeline checks passed" not in output):
@@ -95,6 +101,11 @@ def main():
             native, _ = render(root / f"native{i}", name)
             if mirrored != native:
                 raise SystemExit(f"{name}: broadcast {mirrored} differs from native {native}")
+            if i == 0:
+                passed, _ = render(root / "passthrough", name, passthrough=True)
+                if passed != native:
+                    raise SystemExit(f"{name}: pass-through {passed} differs from native {native}")
+                print("Pass-through instance and device entry points match native rendering")
             print(f"GPU{i} {name}: last frame and run hashes match native")
 
 

@@ -227,7 +227,7 @@ static void check_instances(HMODULE vk, const VkInstanceCreateInfo& ci, VkInstan
 
 // Mix KHR and core calls so a signal sent to just one GPU cannot pass a
 // mirrored wait through the other entry point. Keep all waits bounded here.
-static void check_sync(VkQueue queue, uint32_t family, bool map2, bool copy2, VkDeviceSize atom) {
+static void check_sync(VkInstance inst, VkQueue queue, uint32_t family, bool map2, bool copy2, VkDeviceSize atom) {
   VkFence fences[2];
   VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   CHECK(vkCreateFence(g_dev, &fci, nullptr, &fences[0]));
@@ -246,8 +246,12 @@ static void check_sync(VkQueue queue, uint32_t family, bool map2, bool copy2, Vk
   SYNC_FN(vkWaitSemaphores);
   SYNC_FN(vkWaitSemaphoresKHR);
   SYNC_FN(vkGetSemaphoreCounterValue);
-  SYNC_FN(vkGetSemaphoreCounterValueKHR);
-  SYNC_FN(vkQueueSubmit2KHR);
+  // Exercise instance-resolved extension dispatch for a device, a queue
+  // and (via vkCmdPipelineBarrier2KHR) a command buffer.
+  auto vkGetSemaphoreCounterValueKHR =
+      reinterpret_cast<PFN_vkGetSemaphoreCounterValueKHR>(gipa(inst, "vkGetSemaphoreCounterValueKHR"));
+  auto vkQueueSubmit2KHR = reinterpret_cast<PFN_vkQueueSubmit2KHR>(gipa(inst, "vkQueueSubmit2KHR"));
+  require(vkGetSemaphoreCounterValueKHR && vkQueueSubmit2KHR, "instance extension dispatch");
   SYNC_FN(vkGetDeviceQueue2);
   SYNC_FN(vkQueueWaitIdle);
   SYNC_FN(vkGetFenceStatus);
@@ -541,12 +545,11 @@ int main(int argc, char** argv) {
   VkQueue q;
   vkGetDeviceQueue(g_dev, qf, 0, &q);
   if (sync) {
+    LOADI(vkCmdPipelineBarrier2KHR);
+    require(vkCmdPipelineBarrier2KHR != nullptr, "instance vkCmdPipelineBarrier2KHR");
+    check_sync(inst, q, qf, map2, copy2, props.limits.nonCoherentAtomSize);
     LOADD(vkCmdPipelineBarrier2KHR);
-    if (!vkCmdPipelineBarrier2KHR) {
-      fprintf(stderr, "Missing vkCmdPipelineBarrier2KHR\n");
-      return 1;
-    }
-    check_sync(q, qf, map2, copy2, props.limits.nonCoherentAtomSize);
+    require(vkCmdPipelineBarrier2KHR != nullptr, "device vkCmdPipelineBarrier2KHR");
     if (template_khr) {
       vkCreateDescriptorUpdateTemplate =
           reinterpret_cast<PFN_vkCreateDescriptorUpdateTemplateKHR>(gdpa(g_dev, "vkCreateDescriptorUpdateTemplateKHR"));
