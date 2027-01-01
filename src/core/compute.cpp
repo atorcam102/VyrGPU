@@ -23,48 +23,73 @@ uint mix32(uint x) {
 }
 // 64-bit word index split in (lo, hi); emulated carry.
 uint pattern_word(uint lo, uint hi, uint seed) { return mix32(lo ^ mix32(hi + seed)); }
+uint expected_word(uint w) {
+  uint lo = c1 + w;
+  return pattern_word(lo, c2 + (lo < c1 ? 1 : 0), c3);
+}
 
 uint thread_id(uint3 g, uint gi) { return (g.y * GROUPS_X + g.x) * GROUP + gi; }
 uint thread_count() { return c7; }  // total launched threads
 
+// Vector kernels give the first c4 threads one remaining scalar each.
+// Loading a full uint4 for the final words could cross the buffer end.
 // ---- Fill: c0 = nvec4, c1 = base_lo, c2 = base_hi, c3 = seed ----------------
 [numthreads(GROUP,1,1)]
 void Fill(uint3 g : SV_GroupID, uint gi : SV_GroupIndex) {
   for (uint v = thread_id(g, gi); v < c0; v += thread_count()) {
     uint w = v * 4;
     uint4 o;
-    [unroll] for (uint k = 0; k < 4; ++k) {
-      uint lo = c1 + w + k;
-      uint hi = c2 + (lo < c1 ? 1 : 0);
-      o[k] = pattern_word(lo, hi, c3);
-    }
+    [unroll] for (uint k = 0; k < 4; ++k) o[k] = expected_word(w + k);
     U0.Store4(v * 16, o);
+  }
+  uint t = thread_id(g, gi);
+  if (t < c4) {
+    uint w = c0 * 4 + t;
+    U0.Store(w * 4, expected_word(w));
   }
 }
 
-// ---- Verify: same args; U1[0] += mismatches, U1[4] += checksum ---------------
+// ---- Verify: U1[0] += mismatches, U1[4] += checksum, optional U1[8] += word count
 groupshared uint gs_err[GROUP];
 groupshared uint gs_sum[GROUP];
+groupshared uint gs_count[GROUP];
 [numthreads(GROUP,1,1)]
 void Verify(uint3 g : SV_GroupID, uint gi : SV_GroupIndex) {
-  uint err = 0, sum = 0;
+  uint err = 0, sum = 0, count = 0;
   for (uint v = thread_id(g, gi); v < c0; v += thread_count()) {
     uint w = v * 4;
     uint4 d = U0.Load4(v * 16);
+    count += 4;
     [unroll] for (uint k = 0; k < 4; ++k) {
-      uint lo = c1 + w + k;
-      uint hi = c2 + (lo < c1 ? 1 : 0);
-      err += (d[k] != pattern_word(lo, hi, c3)) ? 1 : 0;
+      err += (d[k] != expected_word(w + k)) ? 1 : 0;
       sum += d[k];
     }
   }
+  uint t = thread_id(g, gi);
+  if (t < c4) {
+    uint w = c0 * 4 + t;
+    uint d = U0.Load(w * 4);
+    ++count;
+    err += (d != expected_word(w)) ? 1 : 0;
+    sum += d;
+  }
   gs_err[gi] = err; gs_sum[gi] = sum;
+  if (c5) gs_count[gi] = count;
   GroupMemoryBarrierWithGroupSync();
   for (uint s = GROUP / 2; s > 0; s >>= 1) {
-    if (gi < s) { gs_err[gi] += gs_err[gi + s]; gs_sum[gi] += gs_sum[gi + s]; }
+    if (gi < s) {
+      gs_err[gi] += gs_err[gi + s];
+      gs_sum[gi] += gs_sum[gi + s];
+      if (c5) gs_count[gi] += gs_count[gi + s];
+    }
     GroupMemoryBarrierWithGroupSync();
   }
-  if (gi == 0) { uint o; U1.InterlockedAdd(0, gs_err[0], o); U1.InterlockedAdd(4, gs_sum[0], o); }
+  if (gi == 0) {
+    uint o;
+    U1.InterlockedAdd(0, gs_err[0], o);
+    U1.InterlockedAdd(4, gs_sum[0], o);
+    if (c5) U1.InterlockedAdd(8, gs_count[0], o);
+  }
 }
 
 // ---- HashWork: c0 = n, c1 = base_index, c2 = iters, c3 = use_src ------------
@@ -86,6 +111,11 @@ void Axpy(uint3 g : SV_GroupID, uint gi : SV_GroupIndex) {
     uint4 d = U0.Load4(v * 16);
     U0.Store4(v * 16, s * 3 + d);
   }
+  uint t = thread_id(g, gi);
+  if (t < c4) {
+    uint off = (c0 * 4 + t) * 4;
+    U0.Store(off, U1.Load(off) * 3 + U0.Load(off));
+  }
 }
 
 // ---- ReduceSum: c0 = nvec4; U0 = src, U1[0] += sum ---------------------------
@@ -96,6 +126,8 @@ void ReduceSum(uint3 g : SV_GroupID, uint gi : SV_GroupIndex) {
     uint4 s = U0.Load4(v * 16);
     sum += s.x + s.y + s.z + s.w;
   }
+  uint t = thread_id(g, gi);
+  if (t < c4) sum += U0.Load((c0 * 4 + t) * 4);
   gs_sum[gi] = sum;
   GroupMemoryBarrierWithGroupSync();
   for (uint s2 = GROUP / 2; s2 > 0; s2 >>= 1) {
@@ -109,6 +141,23 @@ void ReduceSum(uint3 g : SV_GroupID, uint gi : SV_GroupIndex) {
 constexpr uint32_t kGroup = 256;
 constexpr uint32_t kGroupsX = 4096;
 constexpr uint32_t kMaxGroups = kGroupsX * 16;  // 65536 groups -> 16.7M threads
+
+// RWByteAddressBuffer addresses are 32-bit byte offsets relative to the
+// root descriptor. A larger logical space must use multiple bindings.
+uint32_t checked_words(uint64_t n) {
+  if (n > (1ull << 32) / sizeof(uint32_t)) fail("ComputeKernels: raw buffer offset overflow");
+  return static_cast<uint32_t>(n);
+}
+
+KernelArgs vector_args(uint64_t n, uint64_t base = 0, uint32_t seed = 0) {
+  KernelArgs a;
+  a.c[0] = checked_words(n) / 4;
+  a.c[1] = static_cast<uint32_t>(base);
+  a.c[2] = static_cast<uint32_t>(base >> 32);
+  a.c[3] = seed;
+  a.c[4] = static_cast<uint32_t>(n % 4);
+  return a;
+}
 
 const char* kEntry[] = {"Fill", "Verify", "HashWork", "Axpy", "ReduceSum"};
 
@@ -145,7 +194,21 @@ ComputeKernels::ComputeKernels(Gpu& gpu) : gpu_(gpu) {
 
 void ComputeKernels::dispatch(ID3D12GraphicsCommandList* l, Kernel k, D3D12_GPU_VIRTUAL_ADDRESS u0,
                               D3D12_GPU_VIRTUAL_ADDRESS u1, const KernelArgs& args, uint32_t work_items) const {
-  uint32_t groups = std::max<uint32_t>(1, std::min<uint32_t>((work_items + kGroup - 1) / kGroup, kMaxGroups));
+  if (k < Kernel::Fill || k >= Kernel::Count) fail("ComputeKernels: invalid kernel");
+  const bool hash = k == Kernel::HashWork;
+  if (!hash && args.c[4] > 3) fail("ComputeKernels: invalid vector tail");
+  const uint32_t words = checked_words(hash ? args.c[0] : uint64_t(args.c[0]) * 4 + args.c[4]);
+  if (!words) return;
+  if (k == Kernel::Fill || k == Kernel::Verify) {
+    const uint64_t base = (uint64_t(args.c[2]) << 32) | args.c[1];
+    if (base > UINT64_MAX - (words - 1)) fail("ComputeKernels: pattern index overflow");
+  }
+  if (hash && !args.c[3] && args.c[1] > UINT32_MAX - (words - 1))
+    fail("ComputeKernels: generated index overflow");
+  const bool needs_u1 = k != Kernel::Fill && (!hash || args.c[3] != 0);
+  if (!l || !u0 || (needs_u1 && !u1)) fail("ComputeKernels: missing command list or buffer");
+  if ((u0 | u1) % D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT) fail("ComputeKernels: unaligned raw buffer");
+  const uint32_t groups = std::min(1u + (std::max(1u, work_items) - 1) / kGroup, kMaxGroups);
   uint32_t gx = std::min(groups, kGroupsX);
   uint32_t gy = (groups + kGroupsX - 1) / kGroupsX;
   KernelArgs a = args;
@@ -160,22 +223,15 @@ void ComputeKernels::dispatch(ID3D12GraphicsCommandList* l, Kernel k, D3D12_GPU_
 
 void ComputeKernels::fill(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS dst, uint64_t nwords,
                           uint64_t base_word, uint32_t seed) const {
-  KernelArgs a;
-  a.c[0] = static_cast<uint32_t>(nwords / 4);
-  a.c[1] = static_cast<uint32_t>(base_word);
-  a.c[2] = static_cast<uint32_t>(base_word >> 32);
-  a.c[3] = seed;
+  const auto a = vector_args(nwords, base_word, seed);
   dispatch(l, Kernel::Fill, dst, 0, a, a.c[0]);
 }
 
 void ComputeKernels::verify(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS src,
                             D3D12_GPU_VIRTUAL_ADDRESS result, uint64_t nwords, uint64_t base_word,
-                            uint32_t seed) const {
-  KernelArgs a;
-  a.c[0] = static_cast<uint32_t>(nwords / 4);
-  a.c[1] = static_cast<uint32_t>(base_word);
-  a.c[2] = static_cast<uint32_t>(base_word >> 32);
-  a.c[3] = seed;
+                            uint32_t seed, bool count_words) const {
+  auto a = vector_args(nwords, base_word, seed);
+  a.c[5] = count_words;
   dispatch(l, Kernel::Verify, src, result, a, a.c[0]);
 }
 
@@ -183,7 +239,8 @@ void ComputeKernels::hash_work(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_A
                                D3D12_GPU_VIRTUAL_ADDRESS src, uint64_t n, uint64_t base_index,
                                uint32_t iters) const {
   KernelArgs a;
-  a.c[0] = static_cast<uint32_t>(n);
+  a.c[0] = checked_words(n);
+  if (n && !src && base_index > UINT32_MAX) fail("ComputeKernels: generated index overflow");
   a.c[1] = static_cast<uint32_t>(base_index);
   a.c[2] = iters;
   a.c[3] = src ? 1u : 0u;
@@ -193,7 +250,7 @@ void ComputeKernels::hash_work(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_A
 void ComputeKernels::hash_pair(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS dst_inout,
                                D3D12_GPU_VIRTUAL_ADDRESS src, uint64_t n, uint32_t iters) const {
   KernelArgs a;
-  a.c[0] = static_cast<uint32_t>(n);
+  a.c[0] = checked_words(n);
   a.c[2] = iters;
   a.c[3] = 2;
   dispatch(l, Kernel::HashWork, dst_inout, src, a, a.c[0]);
@@ -201,15 +258,13 @@ void ComputeKernels::hash_pair(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_A
 
 void ComputeKernels::axpy(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS dst, D3D12_GPU_VIRTUAL_ADDRESS src,
                           uint64_t n) const {
-  KernelArgs a;
-  a.c[0] = static_cast<uint32_t>(n / 4);
+  const auto a = vector_args(n);
   dispatch(l, Kernel::Axpy, dst, src, a, a.c[0]);
 }
 
 void ComputeKernels::reduce_sum(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS src,
                                 D3D12_GPU_VIRTUAL_ADDRESS out, uint64_t n) const {
-  KernelArgs a;
-  a.c[0] = static_cast<uint32_t>(n / 4);
+  const auto a = vector_args(n);
   dispatch(l, Kernel::ReduceSum, src, out, a, a.c[0]);
 }
 
@@ -220,30 +275,43 @@ uint32_t hash_work_ref(uint32_t x, uint32_t iters) {
 
 // ---------------------------------------------------------------------------
 GpuTimer::GpuTimer(Gpu& gpu, Queue& queue, uint32_t max_queries) {
+  if (!max_queries) fail("GpuTimer: zero query capacity");
   D3D12_QUERY_HEAP_DESC qd{};
   qd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
   qd.Count = max_queries;
   VYR_CHECK(gpu.device()->CreateQueryHeap(&qd, IID_PPV_ARGS(&heap_)));
+  stamped_.resize(max_queries);
   readback_ = gpu.create_buffer(max_queries * 8ull, D3D12_HEAP_TYPE_READBACK);
   freq_ = static_cast<double>(queue.timestamp_frequency());
+  if (!freq_) fail("GpuTimer: zero timestamp frequency");
 }
 
 void GpuTimer::stamp(ID3D12GraphicsCommandList* l, uint32_t idx) {
+  if (idx >= stamped_.size()) fail("GpuTimer::stamp: query index out of bounds");
   l->EndQuery(heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, idx);
+  stamped_[idx] = 1;
+  resolved_ = 0;
 }
 
 void GpuTimer::resolve(ID3D12GraphicsCommandList* l, uint32_t count) {
+  if (!count || count > stamped_.size()) fail("GpuTimer::resolve: invalid query count");
+  if (std::find(stamped_.begin(), stamped_.begin() + count, 0) != stamped_.begin() + count)
+    fail("GpuTimer::resolve: unstamped timestamp in range");
   l->ResolveQueryData(heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, count, readback_.Get(), 0);
+  std::fill(stamped_.begin(), stamped_.end(), 0);
+  resolved_ = count;
 }
 
 double GpuTimer::seconds(uint32_t a, uint32_t b) {
+  if (a >= resolved_ || b >= resolved_) fail("GpuTimer::seconds: unresolved timestamp");
   uint64_t* p = nullptr;
-  D3D12_RANGE r{0, (std::max(a, b) + 1) * 8ull};
+  D3D12_RANGE r{0, (uint64_t(std::max(a, b)) + 1) * 8};
   VYR_CHECK(readback_->Map(0, &r, reinterpret_cast<void**>(&p)));
-  double s = double(p[b] - p[a]) / freq_;
+  const uint64_t start = p[a], end = p[b];
   D3D12_RANGE w{0, 0};
   readback_->Unmap(0, &w);
-  return s;
+  if (end <= start) fail("GpuTimer::seconds: nonpositive timing interval");
+  return double(end - start) / freq_;
 }
 
 }  // namespace vyr

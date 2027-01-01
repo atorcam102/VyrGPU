@@ -13,6 +13,9 @@
 
 namespace vyr {
 
+// Internal counters reserve UINT64_MAX for device removal.
+void wait_for_fence(ID3D12Fence* fence, uint64_t value);
+
 // A D3D12 command queue plus a monotonically increasing fence.
 class Queue {
  public:
@@ -28,7 +31,7 @@ class Queue {
   uint64_t signal();
   void wait_cpu(uint64_t value);
   void flush() { wait_cpu(signal()); }
-  bool completed(uint64_t value) const { return fence_->GetCompletedValue() >= value; }
+  bool completed(uint64_t value) const;
   // GPU-side wait on another fence (may belong to another queue of the same device).
   void wait_gpu(ID3D12Fence* f, uint64_t v) { VYR_CHECK(queue_->Wait(f, v)); }
   uint64_t timestamp_frequency() const;
@@ -38,7 +41,6 @@ class Queue {
   ComPtr<ID3D12Fence> fence_;
   D3D12_COMMAND_LIST_TYPE type_;
   uint64_t next_ = 1;
-  HANDLE event_ = nullptr;
   std::mutex mu_;
 };
 

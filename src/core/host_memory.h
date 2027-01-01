@@ -13,17 +13,21 @@ namespace vyr {
 class HostSharedBuffer {
  public:
   HostSharedBuffer(const std::vector<Gpu*>& gpus, uint64_t bytes);
-  ~HostSharedBuffer();
   HostSharedBuffer(const HostSharedBuffer&) = delete;
   HostSharedBuffer& operator=(const HostSharedBuffer&) = delete;
 
-  void* data() const { return ptr_; }
-  template <typename T> T* as() const { return static_cast<T*>(ptr_); }
+  void* data() const { return ptr_.get(); }
+  template <typename T> T* as() const { return static_cast<T*>(data()); }
   uint64_t size() const { return size_; }
   ID3D12Resource* resource(int gpu) const { return res_.at(gpu).Get(); }
 
  private:
-  void* ptr_ = nullptr;
+  // Declare the allocation first so placed resources and imported heaps
+  // are released before their backing memory, even during constructor failure.
+  struct FreePages {
+    void operator()(void* p) const noexcept { VirtualFree(p, 0, MEM_RELEASE); }
+  };
+  std::unique_ptr<void, FreePages> ptr_;
   uint64_t size_ = 0;
   std::vector<ComPtr<ID3D12Heap>> heaps_;
   std::vector<ComPtr<ID3D12Resource>> res_;

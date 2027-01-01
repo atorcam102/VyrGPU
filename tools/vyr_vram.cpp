@@ -23,6 +23,8 @@
 #include <psapi.h>
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstring>
 #include <random>
 #include <sstream>
@@ -31,21 +33,48 @@ using namespace vyr;
 
 namespace {
 
+uint64_t parse_mib(const std::string& text) {
+  uint64_t value = 0;
+  const char* end = text.data() + text.size();
+  auto result = std::from_chars(text.data(), end, value);
+  if (result.ec != std::errc{} || result.ptr != end || value > UINT64_MAX / MiB)
+    fail("Invalid MiB count: " + text);
+  return value * MiB;
+}
+
+uint64_t parse_gib(const std::string& text) {
+  double value = 0;
+  const char* end = text.data() + text.size();
+  auto result = std::from_chars(text.data(), end, value);
+  const double bytes = value * double(GiB);
+  if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(bytes) || bytes < 1 ||
+      bytes >= double(UINT64_MAX))
+    fail("Invalid GiB size: " + text);
+  return uint64_t(bytes);
+}
+
+uint64_t add_capacity(uint64_t a, uint64_t b) {
+  if (b > UINT64_MAX - a) fail("Capacity overflow");
+  return a + b;
+}
+
 uint64_t process_commit() {
   PROCESS_MEMORY_COUNTERS_EX pmc{};
-  GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc));
+  if (!GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc)))
+    fail("Cannot query process memory");
   return pmc.PrivateUsage;
 }
 
 uint64_t process_working_set() {
   PROCESS_MEMORY_COUNTERS_EX pmc{};
-  GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc));
+  if (!GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc)))
+    fail("Cannot query working set");
   return pmc.WorkingSetSize;
 }
 
 uint64_t available_phys() {
   MEMORYSTATUSEX ms{sizeof(ms)};
-  GlobalMemoryStatusEx(&ms);
+  if (!GlobalMemoryStatusEx(&ms)) fail("Cannot query available physical memory");
   return ms.ullAvailPhys;
 }
 
@@ -54,6 +83,7 @@ struct PageResult {
   double read_gbps = 0;         // first pass (right after fill)
   double steady_read_gbps = 0;  // second, verify-only pass
   uint32_t errors = 0;
+  uint32_t first_checksum = 0;
 };
 
 }  // namespace
@@ -65,24 +95,36 @@ int main(int argc, char** argv) {
   uint64_t overcommit = 0;
   bool allow_busy = false;
   std::string out = "bench/results/vram_aggregation.json";
-  for (int i = 1; i < argc; ++i) {
-    std::string a = argv[i];
-    if (a == "--sizes" && i + 1 < argc) {
-      sizes.clear();
-      std::stringstream ss(argv[++i]);
-      std::string t;
-      while (std::getline(ss, t, ',')) sizes.push_back(t);
-    } else if (a == "--policy" && i + 1 < argc) {
-      std::string p = argv[++i];
-      policy = p == "prop" ? Placement::Proportional : p == "interleave" ? Placement::Interleave : Placement::FillInOrder;
-    } else if (a == "--reserve-mb" && i + 1 < argc) reserve = std::stoull(argv[++i]) * MiB;
-    else if (a == "--overcommit-mb" && i + 1 < argc) overcommit = std::stoull(argv[++i]) * MiB;
-    else if (a == "--out" && i + 1 < argc) out = argv[++i];
-    else if (a == "--allow-busy") allow_busy = true;
-  }
-
   try {
+    for (int i = 1; i < argc; ++i) {
+      std::string a = argv[i];
+      auto next = [&]() -> std::string {
+        if (++i >= argc) fail("Missing argument for " + a);
+        return argv[i];
+      };
+      if (a == "--sizes") {
+        sizes.clear();
+        std::string text = next();
+        if (text.empty() || text.back() == ',') fail("Empty size in --sizes");
+        std::stringstream ss(text);
+        std::string t;
+        while (std::getline(ss, t, ',')) sizes.push_back(t);
+      } else if (a == "--policy") {
+        std::string p = next();
+        if (p == "prop") policy = Placement::Proportional;
+        else if (p == "interleave") policy = Placement::Interleave;
+        else if (p == "fill") policy = Placement::FillInOrder;
+        else fail("Unknown placement policy: " + p);
+      } else if (a == "--reserve-mb") reserve = parse_mib(next());
+      else if (a == "--overcommit-mb") overcommit = parse_mib(next());
+      else if (a == "--out") out = next();
+      else if (a == "--allow-busy") allow_busy = true;
+      else fail("Unknown argument: " + a);
+    }
+    std::vector<uint64_t> requests;
+    for (const auto& sz : sizes) requests.push_back(sz == "max" ? 0 : parse_gib(sz));
     auto gpus = enumerate_gpus();
+    if (gpus.empty()) fail("No discrete D3D12 GPUs available");
     if (!ensure_gpus_idle(gpus, allow_busy)) return 2;
     std::vector<Gpu*> gp;
     for (auto& g : gpus) gp.push_back(g.get());
@@ -97,7 +139,7 @@ int main(int argc, char** argv) {
     }
 
     uint64_t physical_total = 0;
-    for (auto* g : gp) physical_total += g->dedicated_vram();
+    for (auto* g : gp) physical_total = add_capacity(physical_total, g->dedicated_vram());
     std::vector<MemoryInfo> idle;
     for (auto* g : gp) idle.push_back(g->memory_info());
 
@@ -120,21 +162,25 @@ int main(int argc, char** argv) {
     std::vector<uint64_t> limits;
     uint64_t max_effective = 0;
     for (size_t i = 0; i < gp.size(); ++i) {
-      uint64_t free_b = idle[i].local_budget > idle[i].local_usage + reserve
-                            ? idle[i].local_budget - idle[i].local_usage - reserve
-                            : 0;
-      free_b = free_b / (256 * MiB) * (256 * MiB) + (i == gp.size() - 1 ? overcommit : 0);
+      uint64_t free_b = idle[i].local_budget - std::min(idle[i].local_budget, idle[i].local_usage);
+      free_b -= std::min(free_b, reserve);
+      free_b = free_b / (256 * MiB) * (256 * MiB);
+      if (i == gp.size() - 1) free_b = add_capacity(free_b, overcommit);
       limits.push_back(free_b);
-      max_effective += free_b;
+      max_effective = add_capacity(max_effective, free_b);
     }
     std::printf("Physical aggregate %s, placement limits:", fmt_bytes(physical_total).c_str());
     for (size_t i = 0; i < gp.size(); ++i) std::printf(" gpu%zu=%s", i, fmt_bytes(limits[i]).c_str());
     std::printf("  (max effective %s)\n", fmt_bytes(max_effective).c_str());
 
-    int attempt = 0;
-    for (size_t si = 0; si < sizes.size(); ++si) {
-      const std::string sz = sizes[si];
-      uint64_t target = sz == "max" ? max_effective : uint64_t(std::stod(sz) * double(GiB));
+    bool verified = false, failed = false;
+    int retry = 0;
+    for (size_t si = 0; si < sizes.size();) {
+      const size_t index = si++;
+      const int attempt = retry;
+      retry = 0;
+      const std::string& sz = sizes[index];
+      uint64_t target = sz == "max" ? max_effective : requests[index];
       std::printf("\n=== target %s (%s) ===\n", sz.c_str(), fmt_bytes(target).c_str());
       Json run = Json::object();
       run["target"] = sz;
@@ -145,9 +191,10 @@ int main(int argc, char** argv) {
         for (auto l : limits) lj.push(l);
         run["placement_limits_bytes"] = lj;
       }
-      if (target > max_effective) {
+      if (!target || target > max_effective) {
         std::printf("  SKIP: exceeds max effective capacity %s\n", fmt_bytes(max_effective).c_str());
         run["status"] = "skipped_exceeds_capacity";
+        if (!target) failed = true;
         runs.push(run);
         continue;
       }
@@ -165,6 +212,7 @@ int main(int argc, char** argv) {
       } catch (const std::exception& e) {
         std::printf("  ALLOCATION FAILED: %s\n", e.what());
         run["status"] = std::string("allocation_failed: ") + e.what();
+        failed = true;
         runs.push(run);
         continue;
       }
@@ -174,6 +222,9 @@ int main(int argc, char** argv) {
       // 1+2. Fill and verify every page on its owner GPU; time the verify
       // pass per page (read bandwidth). Pages are batched per GPU per list.
       std::vector<PageResult> pr(space.pages().size());
+      constexpr size_t kStride = D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
+      static_assert(kStride >= 3 * sizeof(uint32_t));
+      uint64_t checked_words = 0, incomplete_passes = 0, checksum_mismatches = 0;
       auto run_pass = [&](bool do_fill) {
         std::vector<std::unique_ptr<CmdContext>> ctx;
         for (auto* g : gp) ctx.push_back(std::make_unique<CmdContext>(g->device(), g->direct()));
@@ -182,17 +233,29 @@ int main(int argc, char** argv) {
         auto flush = [&](size_t g) {
           if (stamp[g] == 0) return;
           timers[g]->resolve(ctx[g]->list(), stamp[g]);
+          auto to_copy = transition(results[g].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                    D3D12_RESOURCE_STATE_COPY_SOURCE);
+          ctx[g]->list()->ResourceBarrier(1, &to_copy);
           ctx[g]->list()->CopyBufferRegion(readbacks[g].Get(), 0, results[g].Get(), 0, 64 * KiB);
           ctx[g]->submit_and_wait();
           for (auto& [idx, s] : stamped[g]) {
             double sec = timers[g]->seconds(s, s + 1);
+            if (!std::isfinite(sec) || sec <= 0) fail("Invalid GPU verification duration");
             (do_fill ? pr[idx].read_gbps : pr[idx].steady_read_gbps) = double(space.pages()[idx].size) / sec / 1e9;
           }
-          // Per-page error counters live at results[g][page_slot * 8].
+          // Each raw root UAV starts on an aligned byte boundary.
           uint32_t* m = nullptr;
           D3D12_RANGE r{0, 64 * KiB};
           VYR_CHECK(readbacks[g]->Map(0, &r, reinterpret_cast<void**>(&m)));
-          for (size_t k = 0; k < stamped[g].size(); ++k) pr[stamped[g][k].first].errors += m[k * 2];
+          for (size_t k = 0; k < stamped[g].size(); ++k) {
+            const size_t idx = stamped[g][k].first;
+            const uint32_t* counters = m + k * kStride / sizeof(*m);
+            pr[idx].errors += counters[0];
+            if (do_fill) pr[idx].first_checksum = counters[1];
+            else if (pr[idx].first_checksum != counters[1]) ++checksum_mismatches;
+            checked_words += counters[2];
+            if (counters[2] != space.pages()[idx].size / sizeof(*m)) ++incomplete_passes;
+          }
           D3D12_RANGE w{0, 0};
           readbacks[g]->Unmap(0, &w);
           stamped[g].clear();
@@ -210,13 +273,13 @@ int main(int argc, char** argv) {
         }
         auto reset_counters = [&](size_t g) {
           ctx[g]->list()->CopyBufferRegion(results[g].Get(), 0, zeros[g].Get(), 0, 64 * KiB);
-          auto b = uav_barrier();
+          auto b = transition(results[g].Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
           ctx[g]->list()->ResourceBarrier(1, &b);
         };
-        for (size_t g = 0; g < gp.size(); ++g) reset_counters(g);
         for (size_t i = 0; i < space.pages().size(); ++i) {
           const Page& p = space.pages()[i];
           size_t g = size_t(p.gpu);
+          if (!stamp[g]) reset_counters(g);
           pr[i].gpu = p.gpu;
           auto* l = ctx[g]->list();
           const uint64_t words = p.size / 4, base_word = p.logical / 4;
@@ -228,15 +291,12 @@ int main(int argc, char** argv) {
           uint32_t s = stamp[g];
           timers[g]->stamp(l, s);
           size_t slot = stamped[g].size();
-          kernels[g]->verify(l, p.res->GetGPUVirtualAddress(), results[g]->GetGPUVirtualAddress() + slot * 8, words,
-                             base_word, seed);
+          kernels[g]->verify(l, p.res->GetGPUVirtualAddress(), results[g]->GetGPUVirtualAddress() + slot * kStride,
+                             words, base_word, seed, true);
           timers[g]->stamp(l, s + 1);
           stamped[g].push_back({i, s});
           stamp[g] += 2;
-          if (stamped[g].size() >= 16) {
-            flush(g);
-            reset_counters(g);
-          }
+          if (stamped[g].size() >= 16) flush(g);
         }
         for (size_t g = 0; g < gp.size(); ++g) flush(g);
       };
@@ -254,19 +314,21 @@ int main(int argc, char** argv) {
       const uint64_t ws1 = process_working_set();
       const uint64_t avail1 = available_phys();
 
-      // 3. Host spot checks: random 1 MiB windows from every page.
+      // 3. Check up to 1 MiB per page, including sub-MiB tails.
       t0 = now_sec();
       std::mt19937_64 rng(target);
       uint64_t spot_errors = 0, spot_bytes = 0;
       std::vector<uint32_t> buf(1 * MiB / 4);
       for (size_t i = 0; i < space.pages().size(); ++i) {
         const Page& p = space.pages()[i];
-        uint64_t off = (rng() % (p.size / MiB)) * MiB;
-        space.read(p.logical + off, buf.data(), MiB);
+        const uint64_t bytes = std::min(p.size, MiB);
+        // A whole-MiB block index can never reach a final partial block.
+        const uint64_t off = p.size % MiB ? p.size - bytes : (rng() % (p.size / MiB)) * MiB;
+        space.read(p.logical + off, buf.data(), bytes);
         uint64_t w0 = (p.logical + off) / 4;
-        for (size_t k = 0; k < buf.size(); ++k)
+        for (size_t k = 0; k < bytes / sizeof(buf[0]); ++k)
           if (buf[k] != pattern_word(w0 + k, seed)) ++spot_errors;
-        spot_bytes += MiB;
+        spot_bytes += bytes;
       }
       double t_spot = now_sec() - t0;
 
@@ -275,6 +337,7 @@ int main(int argc, char** argv) {
       uint64_t gpu_errors = 0;
       Json per = Json::array();
       bool all_vram = true;
+      bool residency_known = true;
       std::vector<uint64_t> demoted(gp.size(), 0);
       for (size_t g = 0; g < gp.size(); ++g) {
         double mn = 1e30, mx = 0, sum = 0, mn_first = 1e30;
@@ -288,13 +351,18 @@ int main(int argc, char** argv) {
             ++n;
             gpu_errors += r.errors;
           }
-        // A page is considered VRAM-resident if it reads faster than 4x the
-        // GPU's measured PCIe link (data paged to RAM must cross the link).
+        // The link can change power states after enumeration. Without a
+        // valid link rate a zero threshold would classify every page as local.
+        refresh_live_link(gp[g]->pci(), gp[g]->desc().VendorId);
         double link = gp[g]->pci().theoretical_bw_effective() / 1e9;
+        const bool link_known = std::isfinite(link) && link > 0;
+        const bool known = n > 0 && link_known;
+        if (n) residency_known &= known;
         for (size_t i = 0; i < pr.size(); ++i)
-          if (pr[i].gpu == int(g) && pr[i].steady_read_gbps < 4.0 * link) demoted[g] += space.pages()[i].size;
-        bool vram = demoted[g] == 0;
-        all_vram = all_vram && vram;
+          if (known && pr[i].gpu == int(g) && pr[i].steady_read_gbps < 4.0 * link)
+            demoted[g] += space.pages()[i].size;
+        bool vram = known && demoted[g] == 0;
+        if (n) all_vram &= vram;
         int64_t local_delta = int64_t(after[g].local_usage) - int64_t(before[g].local_usage);
         int64_t nonlocal_delta = int64_t(after[g].nonlocal_usage) - int64_t(before[g].nonlocal_usage);
         Json o = Json::object();
@@ -307,19 +375,23 @@ int main(int argc, char** argv) {
         o["nonlocal_usage_delta_bytes"] = (long long)nonlocal_delta;
         o["local_usage_bytes"] = after[g].local_usage;
         o["local_budget_bytes"] = after[g].local_budget;
-        o["first_pass_page_read_GBps_min"] = n ? mn_first : 0.0;
-        o["page_read_GBps_min"] = n ? mn : 0.0;
-        o["page_read_GBps_avg"] = n ? sum / n : 0.0;
-        o["page_read_GBps_max"] = mx;
-        o["pcie_link_GBps"] = link;
-        o["all_pages_vram_resident"] = vram;
-        o["demoted_bytes_detected_by_bandwidth"] = demoted[g];
+        o["first_pass_page_read_GBps_min"] = n ? Json(mn_first) : Json();
+        o["page_read_GBps_min"] = n ? Json(mn) : Json();
+        o["page_read_GBps_avg"] = n ? Json(sum / n) : Json();
+        o["page_read_GBps_max"] = n ? Json(mx) : Json();
+        o["pcie_link_GBps"] = link_known ? Json(link) : Json();
+        o["all_pages_vram_resident"] = known ? Json(vram) : Json();
+        o["demoted_bytes_detected_by_bandwidth"] = known ? Json(demoted[g]) : Json();
         per.push(o);
-        std::printf("  gpu%zu %-26s pages %3d  alloc %10s  local %+7.2f GiB  nonlocal %+6.2f GiB  read %6.1f..%6.1f GB/s  %s\n",
+        const char* label = !n ? "NO PAGES" : !known ? "UNKNOWN LINK" :
+                            vram ? "VRAM-resident" : "SOME PAGES IN SYSTEM RAM";
+        std::printf("  gpu%zu %-26s pages %3d  alloc %10s  local %+7.2f GiB  nonlocal %+6.2f GiB  ",
                     g, gp[g]->name().c_str(), n, fmt_bytes(st.allocated_per_gpu[g]).c_str(), double(local_delta) / GiB,
-                    double(nonlocal_delta) / GiB, n ? mn : 0.0, mx, vram ? "VRAM-resident" : "SOME PAGES IN SYSTEM RAM");
-        if (!vram) std::printf("       -> %s of gpu%zu pages read at PCIe speed: demoted to system memory by the OS\n",
-                               fmt_bytes(demoted[g]).c_str(), g);
+                    double(nonlocal_delta) / GiB);
+        if (n) std::printf("read %6.1f..%6.1f GB/s  ", mn, mx);
+        std::puts(label);
+        if (demoted[g]) std::printf("       -> %s of gpu%zu pages read at PCIe speed\n",
+                                    fmt_bytes(demoted[g]).c_str(), g);
       }
       uint64_t alloc_total = 0;
       for (auto a : st.allocated_per_gpu) alloc_total += a;
@@ -329,29 +401,43 @@ int main(int argc, char** argv) {
         resident_total += st.allocated_per_gpu[g] - demoted[g];
         paged_total += demoted[g];
       }
-      bool ok = gpu_errors == 0 && spot_errors == 0;
-      std::printf("  allocated %s | resident(VRAM) %s | paged/non-local %s\n", fmt_bytes(alloc_total).c_str(),
-                  fmt_bytes(resident_total).c_str(), fmt_bytes(paged_total).c_str());
+      const bool complete = !incomplete_passes && !checksum_mismatches && checked_words == 2 * (alloc_total / 4);
+      bool ok = complete && alloc_total == align_up(target, 64 * KiB) && spot_bytes > 0 &&
+                gpu_errors == 0 && spot_errors == 0;
+      verified |= ok;
+      failed |= !ok;
+      if (residency_known)
+        std::printf("  allocated %s | resident(VRAM) %s | paged/non-local %s\n", fmt_bytes(alloc_total).c_str(),
+                    fmt_bytes(resident_total).c_str(), fmt_bytes(paged_total).c_str());
+      else
+        std::printf("  allocated %s | residency unknown (missing PCIe link rate)\n", fmt_bytes(alloc_total).c_str());
       std::printf("  host: commit charge %+.2f GiB (backing-store reservation), working set %+.2f GiB, "
                   "available RAM %+.2f GiB\n",
                   (double(commit1) - double(commit0)) / GiB, (double(ws1) - double(ws0)) / GiB,
                   (double(avail1) - double(avail0)) / GiB);
+      std::printf("  GPU words checked %llu, incomplete page passes %llu, checksum mismatches %llu\n",
+                  (unsigned long long)checked_words, (unsigned long long)incomplete_passes,
+                  (unsigned long long)checksum_mismatches);
       std::printf("  GPU verify errors %llu, host spot-check errors %llu over %s  ->  %s\n",
                   (unsigned long long)gpu_errors, (unsigned long long)spot_errors, fmt_bytes(spot_bytes).c_str(),
-                  ok ? "DATA CORRECT" : "DATA CORRUPT");
+                  ok ? "DATA CORRECT" : "VERIFICATION FAILED");
       std::printf("  times: alloc %.2fs, fill+verify %.2fs, verify2 %.2fs, spot %.2fs\n", t_alloc, t_fill_verify,
                   t_verify2, t_spot);
 
-      run["status"] = ok ? (all_vram ? "pass" : "pass_data_but_not_all_vram") : "fail";
+      run["status"] = !ok ? "fail" : !residency_known ? "pass_data_residency_unknown" :
+                      all_vram ? "pass" : "pass_data_but_not_all_vram";
+      run["timings"] = "MEASURED";
+      run["residency_method"] = "ESTIMATED from steady page bandwidth and the PCIe link rate";
       run["logical_base"] = base;
       Json mem = Json::object();
       mem["physical_aggregate_bytes"] = physical_total;
       mem["virtual_accessible_bytes"] = st.virtual_bytes;
       mem["allocated_bytes"] = alloc_total;
-      mem["resident_vram_bytes"] = resident_total;
+      mem["resident_vram_bytes"] = residency_known ? Json(resident_total) : Json();
       mem["replicated_bytes"] = 0;
-      mem["paged_to_ram_bytes"] = paged_total;
-      mem["resident_exceeds_primary_physical_vram"] = resident_total > gp[0]->dedicated_vram();
+      mem["paged_to_ram_bytes"] = residency_known ? Json(paged_total) : Json();
+      mem["resident_exceeds_primary_physical_vram"] =
+          residency_known ? Json(resident_total > gp[0]->dedicated_vram()) : Json();
       mem["process_commit_delta_bytes"] = (long long)(int64_t(commit1) - int64_t(commit0));
       mem["process_working_set_delta_bytes"] = (long long)(int64_t(ws1) - int64_t(ws0));
       mem["system_available_ram_delta_bytes"] = (long long)(int64_t(avail1) - int64_t(avail0));
@@ -359,6 +445,9 @@ int main(int argc, char** argv) {
       run["memory"] = mem;
       run["per_gpu"] = per;
       run["gpu_verify_errors"] = gpu_errors;
+      run["gpu_verify_words"] = checked_words;
+      run["gpu_incomplete_page_passes"] = incomplete_passes;
+      run["gpu_checksum_mismatches"] = checksum_mismatches;
       run["host_spot_check_errors"] = spot_errors;
       run["host_spot_check_bytes"] = spot_bytes;
       run["time_alloc_s"] = t_alloc;
@@ -378,14 +467,17 @@ int main(int argc, char** argv) {
       }
       // Automatic capacity calibration: for "max", shrink the limit of any GPU
       // whose pages were demoted and retry until everything stays in VRAM.
-      if (sz == "max" && paged_total > 0 && attempt < 4) {
+      if (ok && residency_known && sz == "max" && paged_total > 0 && attempt < 4) {
         max_effective = 0;
         for (size_t g = 0; g < gp.size(); ++g) {
-          if (demoted[g]) limits[g] -= std::min(limits[g], align_up(demoted[g], 256 * MiB) + 256 * MiB);
-          max_effective += limits[g];
+          if (demoted[g]) {
+            limits[g] -= std::min(limits[g], align_up(demoted[g], 256 * MiB));
+            limits[g] -= std::min(limits[g], 256 * MiB);
+          }
+          max_effective = add_capacity(max_effective, limits[g]);
         }
         std::printf("  -> recalibrating: new max effective %s\n", fmt_bytes(max_effective).c_str());
-        ++attempt;
+        retry = attempt + 1;
         --si;
       }
     }
@@ -393,8 +485,9 @@ int main(int argc, char** argv) {
     report["runs"] = runs;
     CreateDirectoryW(L"bench", nullptr);
     CreateDirectoryW(L"bench\\results", nullptr);
-    report.save(out);
+    if (!report.save(out)) fail("Could not save " + out);
     std::printf("\nSaved %s\n", out.c_str());
+    if (failed || !verified) return 1;
   } catch (const std::exception& e) {
     std::fprintf(stderr, "vyr_vram: %s\n", e.what());
     return 1;

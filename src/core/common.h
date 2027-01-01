@@ -35,7 +35,14 @@ constexpr uint64_t KiB = 1024ull;
 constexpr uint64_t MiB = 1024ull * KiB;
 constexpr uint64_t GiB = 1024ull * MiB;
 
-inline uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
+inline uint64_t align_up(uint64_t v, uint64_t a) {
+  if (!a) fail("align_up: zero alignment");
+  const uint64_t remainder = v % a;
+  if (!remainder) return v;
+  const uint64_t padding = a - remainder;
+  if (v > UINT64_MAX - padding) fail("align_up: size overflow");
+  return v + padding;
+}
 
 // Deterministic 32-bit mixing function used to generate and verify data
 // patterns. The same function is implemented in HLSL (see compute.cpp).

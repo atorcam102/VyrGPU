@@ -28,6 +28,9 @@ add_library(vyr_core STATIC
 target_include_directories(vyr_core PUBLIC src)
 target_link_libraries(vyr_core PUBLIC d3d12 dxgi d3dcompiler setupapi cfgmgr32 gdi32 psapi)
 
+add_executable(logical_space_checks tests/logical_space_checks.cpp)
+target_link_libraries(logical_space_checks PRIVATE vyr_core)
+
 foreach(tool vyr_probe vyr_vram vyr_compute vyr_model vyr_diag)
   add_executable(${tool} tools/${tool}.cpp)
   target_link_libraries(${tool} PRIVATE vyr_core)

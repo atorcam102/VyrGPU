@@ -38,11 +38,35 @@ Every number below is **MEASURED** unless tagged **ESTIMATED**. Raw data is in
 
 ## 2. VRAM aggregation (`vyr_vram` → `vram_aggregation.json`, `vram_overcommit.json`)
 
+**Pending hardware verification.** The measurements below predate the
+allocation, transfer and counter fixes. Run `build/bin/logical_space_checks.exe`
+on two idle discrete GPUs to check placement across allocations, transfers,
+timestamp batches and kernels over zero to eight words. The kernel checks
+compare sums and guard words across a 32-bit index carry.
+Then check a sub-MiB page, a partial page and
+interleaved pages without overwriting the historical reports.
+
+```powershell
+.\build\bin\vyr_vram.exe --sizes 0.00006103515625,0.25006103515625,0.5 --policy interleave --out build/tails.json
+```
+
+For each completed run, `gpu_verify_words` must equal twice the allocated
+number of 32-bit words. Both `gpu_incomplete_page_passes` and
+`gpu_checksum_mismatches` must be zero. The additional counting work
+changes the timed verification kernel. Recheck bandwidth and residency
+before comparing with the older measurements.
+
+Check allocation sizes, both error counts and the number of bytes sampled
+on the host. A missing PCIe rate now yields `pass_data_residency_unknown`
+when the data is correct. The corresponding aggregate residency values are
+null. A GPU with no pages has null page bandwidth and residency fields.
+Data checks alone cannot prove how much memory stayed local.
+
 Memory categories:
 * **Physical aggregate:** sum of dedicated VRAM, 21.44 GiB.
 * **Allocated:** committed resources.
-* **Resident:** allocated minus pages whose on-GPU read bandwidth proves they
-  sit in system RAM (< 4× link bandwidth).
+* **Resident:** estimated from allocated bytes minus pages classified as
+  nonlocal by their read bandwidth (< 4× link bandwidth).
 * **Replicated:** copies on more than one GPU; 0 in these runs.
 * **Virtual accessible:** the logical address range.
 * **Paged to RAM:** demoted pages; the host working set confirms it.

@@ -184,7 +184,8 @@ bool Json::save(const std::string& path) const {
   std::ofstream f(path, std::ios::binary);
   if (!f) return false;
   f << dump(2) << "\n";
-  return true;
+  f.close();
+  return bool(f);
 }
 
 }  // namespace vyr
