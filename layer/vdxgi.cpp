@@ -285,7 +285,10 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
 
   // ---- IDXGIObject / DeviceSubObject
   HRESULT STDMETHODCALLTYPE GetParent(REFIID riid, void** pp) override { return factory_->QueryInterface(riid, pp); }
-  HRESULT STDMETHODCALLTYPE GetDevice(REFIID riid, void** pp) override { return q_->QueryInterface(riid, pp); }
+  HRESULT STDMETHODCALLTYPE GetDevice(REFIID riid, void** pp) override {
+    HRESULT hr = dev_->QueryInterface(riid, pp);
+    return hr == E_NOINTERFACE ? q_->QueryInterface(riid, pp) : hr;
+  }
 
   // ---- IDXGISwapChain
   HRESULT STDMETHODCALLTYPE Present(UINT sync, UINT flags) override {
@@ -317,8 +320,7 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
   HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC* d) override { return real_->GetDesc(d); }
   HRESULT STDMETHODCALLTYPE ResizeBuffers(UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl) override {
     if (n > DXGI_MAX_SWAP_CHAIN_BUFFERS) return DXGI_ERROR_INVALID_CALL;
-    CHECK_DXGI(drain());
-    release_buffers();
+    CHECK_DXGI(prepare_resize());
     HRESULT hr = real_->ResizeBuffers(n, w, h, f, tear_.resize_flags(fl));
     if (SUCCEEDED(hr)) reset_after_resize(n);
     return hr;
@@ -365,9 +367,19 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
   HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl, const UINT* masks,
                                            IUnknown* const* queues) override {
     if (n > DXGI_MAX_SWAP_CHAIN_BUFFERS) return DXGI_ERROR_INVALID_CALL;
-    CHECK_DXGI(drain());
-    release_buffers();
     UINT count = n ? n : buffer_count_;
+    // The virtual device exposes one node and this chain synchronizes
+    // with its creation queue. Silently substituting another queue can
+    // present a buffer before the caller finishes rendering it.
+    // The caller supplies n entries even when a zero count preserves the
+    // existing number of buffers. Only our internal arrays use count.
+    for (UINT i = 0; i < n; ++i) {
+      if ((queues && queues[i] != q_) || (masks && masks[i] > 1)) {
+        VLOG("ResizeBuffers1 with an alternate queue or node is unsupported");
+        return DXGI_ERROR_UNSUPPORTED;
+      }
+    }
+    CHECK_DXGI(prepare_resize());
     IUnknown* pq[DXGI_MAX_SWAP_CHAIN_BUFFERS];
     UINT pm[DXGI_MAX_SWAP_CHAIN_BUFFERS];
     std::fill_n(pq, count, q_->present_q.Get());
@@ -412,6 +424,16 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
   void release_buffers() {
     for (auto*& b : bufs_)
       if (b) { b->Release(); b = nullptr; }
+  }
+  HRESULT prepare_resize() {
+    // DXGI rejects a resize with outstanding back-buffer references. If
+    // we drop our cache first, the next GetBuffer can wrap a different
+    // offscreen texture while the application still owns the original.
+    for (auto* b : bufs_)
+      if (b && b->has_backbuffer_clients()) return DXGI_ERROR_INVALID_CALL;
+    CHECK_DXGI(drain());
+    release_buffers();
+    return S_OK;
   }
   void reset_after_resize(UINT count) {
     if (count) buffer_count_ = count;  // zero preserves the existing count
@@ -529,7 +551,7 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     q_->timer_poll();
     if (g == 0) {
       q_->timer_end(0);
-      CHECK_DXGI(q_->order_present());
+      CHECK_DXGI(q_->submission_error = q_->order_present());
       if (q_->separate_present && bufs_[idx]) return local_copy(bufs_[idx]);
       return S_OK;
     }
@@ -623,6 +645,10 @@ class VSwapChain : public DBase<IDXGISwapChain4> {
     q_->present_q->ExecuteCommandLists(1, ls);
     CHECK_DXGI(q_->submission_error = q_->present_q->Signal(local_fence_.Get(), ++local_v_));
     s.last = local_v_;
+    // The next render submission can touch the offscreen source again,
+    // including after a nonblocking Present that DXGI asks us to retry.
+    // Order it after the copy and its transition back to PRESENT.
+    CHECK_DXGI(q_->submission_error = q_->q[0]->Wait(local_fence_.Get(), s.last));
     return S_OK;
   }
 

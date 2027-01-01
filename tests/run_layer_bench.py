@@ -45,7 +45,8 @@ def run(exe, args, env_extra, cwd):
         "ms_per_frame": float(fps.group(2)) if fps else None,
         "capture_frame": int(h.group(1)) if h else None,
         "image_hash": h.group(2) if h else None,
-        "queue_checks_passed": ("Queue batch and fence checks passed" in out and
+        "queue_checks_passed": ("Swap chain resize checks passed" in out and
+                                "Queue batch and fence checks passed" in out and
                                 "Post-present query readback passed" in out),
         "split_readback_passed": "Split readback ranges passed" in out,
         "adapter": adapter.group(1).strip() if adapter else None,

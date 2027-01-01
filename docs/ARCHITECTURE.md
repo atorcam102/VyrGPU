@@ -127,6 +127,13 @@ at submission time. Allocation queries take the largest size and alignment
 per resource across GPUs before computing offsets and final heap padding.
 This requires a query per resource and GPU for multi-resource requests.
 
+With a dedicated present queue, GPU0 waits on a GPU fence before its
+render queue can reuse the offscreen source of a local presentation copy.
+The swap chain returns the virtual device from `GetDevice`. A resize
+with outstanding back-buffer references keeps the original wrappers
+and returns `DXGI_ERROR_INVALID_CALL`. `ResizeBuffers1` supports only the
+creation queue and the single exposed node.
+
 Data that one GPU *renders* and a later frame reads (temporal history) is not
 transferred yet.
 

@@ -117,6 +117,7 @@ class VResource : public VChild<ID3D12Resource2> {
   };
   HRESULT mark_readback(const WriteRange& range, int gpu);
   bool swapchain_buffer_ = false;
+  bool has_backbuffer_clients() const { return ref_.load() > 1; }  // one reference belongs to the swap chain
   // Real swap chain buffer when GPU0 renders into a VyrGPU-owned offscreen
   // copy (parallel presentation path); null when r[0] is the real buffer.
   ComPtr<ID3D12Resource> real_bb_;

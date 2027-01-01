@@ -12,8 +12,8 @@
 // Usage: dx12_spin [--frames N] [--capture F] [--load ITER] [--instances N]
 //                  [--latency L] [--out file.bmp] [--hidden] [--modern] [--queue-checks]
 //
-// --queue-checks verifies a batch larger than 64 command lists, multiple
-// fence waits, an isolated copy submission and a query resolved after Present.
+// --queue-checks verifies swap-chain resize, a batch larger than 64 command
+// lists, multiple fence waits, an isolated copy and post-present queries.
 //
 // --modern uses the newer API surface instead of the D3D12 1.0 calls:
 // ID3D12Device2::CreatePipelineState (pipeline state stream),
@@ -213,9 +213,41 @@ int main(int argc, char** argv) {
   sd.SampleDesc.Count = 1;
   ComPtr<IDXGISwapChain1> sc1;
   CHECK(factory->CreateSwapChainForHwnd(queue.Get(), hwnd, &sd, nullptr, nullptr, &sc1));
-  factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+  CHECK(factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER));
   ComPtr<IDXGISwapChain3> swap;
   CHECK(sc1.As(&swap));
+  if (queue_checks) {
+    ComPtr<ID3D12Device> parent;
+    CHECK(swap->GetDevice(IID_PPV_ARGS(&parent)));
+    auto same_object = [](IUnknown* a, IUnknown* b) {
+      ComPtr<IUnknown> expected, actual;
+      CHECK(a->QueryInterface(IID_PPV_ARGS(&expected)));
+      CHECK(b->QueryInterface(IID_PPV_ARGS(&actual)));
+      return expected.Get() == actual.Get();
+    };
+    if (!same_object(device.Get(), parent.Get())) {
+      std::fprintf(stderr, "Swap chain returned a different device\n");
+      return 1;
+    }
+    {
+      ComPtr<ID3D12Resource> held, again;
+      CHECK(swap->GetBuffer(0, IID_PPV_ARGS(&held)));
+      // The failed resize must leave the existing back buffer usable.
+      HRESULT hr = swap->ResizeBuffers(0, W + 16, H, DXGI_FORMAT_UNKNOWN, sd.Flags);
+      if (hr != DXGI_ERROR_INVALID_CALL) {
+        std::fprintf(stderr, "Unexpected resize result with a live back buffer: 0x%08lx\n", (unsigned long)hr);
+        return 1;
+      }
+      CHECK(swap->GetBuffer(0, IID_PPV_ARGS(&again)));
+      if (!same_object(held.Get(), again.Get())) {
+        std::fprintf(stderr, "Back buffer changed after a failed resize\n");
+        return 1;
+      }
+    }
+    CHECK(swap->ResizeBuffers(0, W + 16, H, DXGI_FORMAT_UNKNOWN, sd.Flags));
+    CHECK(swap->ResizeBuffers(0, W, H, DXGI_FORMAT_UNKNOWN, sd.Flags));
+    std::printf("Swap chain resize checks passed\n");
+  }
 
   // ---- descriptor heaps / render targets ----
   D3D12_DESCRIPTOR_HEAP_DESC rh{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kFrames, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};

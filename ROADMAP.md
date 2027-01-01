@@ -57,7 +57,7 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ✅ AFR data consistency: data-only submissions run on every GPU; copies and barriers of mixed lists are replayed on the other GPUs
 - ⏳ Validate D3D12 queue ordering, large batches, fence groups, placed buffers, isolated readbacks
   and post-present query resolves into adjacent ranges with `dx12_spin --queue-checks` on two
-  GPUs. Compare both the application and presented images with native rendering.
+  GPUs. Verify resize retries and compare both the application and presented images with native rendering.
 - ✅ `vyr_manager`: GPU detection, Steam/Epic scan (engine, graphics APIs, anti-cheat), per-application enable/disable with a file manifest; layer settings from `vyrgpu.ini`
 - ⏳ GPU-bound Unreal scene and gameplay measurement
 - ⏳ `vyr_manager` GUI and installer package; Blender Cycles and AI runtime configuration (multi-GPU natively supported there)

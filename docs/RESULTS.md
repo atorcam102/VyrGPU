@@ -131,6 +131,8 @@ lists together, wait for any and all fences, capture a separate readback
 and resolve the draw's input assembly statistics after presentation.
 With at least four frames the checks also read adjacent results from
 three post-bootstrap frames through partial and full mappings.
+They check device identity, back-buffer identity after a rejected
+resize and successful resizing once the buffer is released.
 They use overlapping placed buffers for the frame constants and compare
 the allocation layout with and without per-resource offsets. The runner
 checks the BMP headers and compares the image bytes with the swap-chain
