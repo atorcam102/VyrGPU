@@ -83,6 +83,7 @@ struct PageResult {
   double read_gbps = 0;         // first pass (right after fill)
   double steady_read_gbps = 0;  // second, verify-only pass
   uint32_t errors = 0;
+  uint32_t first_checksum = 0;
 };
 
 }  // namespace
@@ -222,6 +223,8 @@ int main(int argc, char** argv) {
       // pass per page (read bandwidth). Pages are batched per GPU per list.
       std::vector<PageResult> pr(space.pages().size());
       constexpr size_t kStride = D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
+      static_assert(kStride >= 3 * sizeof(uint32_t));
+      uint64_t checked_words = 0, incomplete_passes = 0, checksum_mismatches = 0;
       auto run_pass = [&](bool do_fill) {
         std::vector<std::unique_ptr<CmdContext>> ctx;
         for (auto* g : gp) ctx.push_back(std::make_unique<CmdContext>(g->device(), g->direct()));
@@ -244,8 +247,15 @@ int main(int argc, char** argv) {
           uint32_t* m = nullptr;
           D3D12_RANGE r{0, 64 * KiB};
           VYR_CHECK(readbacks[g]->Map(0, &r, reinterpret_cast<void**>(&m)));
-          for (size_t k = 0; k < stamped[g].size(); ++k)
-            pr[stamped[g][k].first].errors += m[k * kStride / sizeof(*m)];
+          for (size_t k = 0; k < stamped[g].size(); ++k) {
+            const size_t idx = stamped[g][k].first;
+            const uint32_t* counters = m + k * kStride / sizeof(*m);
+            pr[idx].errors += counters[0];
+            if (do_fill) pr[idx].first_checksum = counters[1];
+            else if (pr[idx].first_checksum != counters[1]) ++checksum_mismatches;
+            checked_words += counters[2];
+            if (counters[2] != space.pages()[idx].size / sizeof(*m)) ++incomplete_passes;
+          }
           D3D12_RANGE w{0, 0};
           readbacks[g]->Unmap(0, &w);
           stamped[g].clear();
@@ -282,7 +292,7 @@ int main(int argc, char** argv) {
           timers[g]->stamp(l, s);
           size_t slot = stamped[g].size();
           kernels[g]->verify(l, p.res->GetGPUVirtualAddress(), results[g]->GetGPUVirtualAddress() + slot * kStride,
-                             words, base_word, seed);
+                             words, base_word, seed, true);
           timers[g]->stamp(l, s + 1);
           stamped[g].push_back({i, s});
           stamp[g] += 2;
@@ -391,7 +401,9 @@ int main(int argc, char** argv) {
         resident_total += st.allocated_per_gpu[g] - demoted[g];
         paged_total += demoted[g];
       }
-      bool ok = alloc_total == align_up(target, 64 * KiB) && spot_bytes > 0 && gpu_errors == 0 && spot_errors == 0;
+      const bool complete = !incomplete_passes && !checksum_mismatches && checked_words == 2 * (alloc_total / 4);
+      bool ok = complete && alloc_total == align_up(target, 64 * KiB) && spot_bytes > 0 &&
+                gpu_errors == 0 && spot_errors == 0;
       verified |= ok;
       failed |= !ok;
       if (residency_known)
@@ -403,9 +415,12 @@ int main(int argc, char** argv) {
                   "available RAM %+.2f GiB\n",
                   (double(commit1) - double(commit0)) / GiB, (double(ws1) - double(ws0)) / GiB,
                   (double(avail1) - double(avail0)) / GiB);
+      std::printf("  GPU words checked %llu, incomplete page passes %llu, checksum mismatches %llu\n",
+                  (unsigned long long)checked_words, (unsigned long long)incomplete_passes,
+                  (unsigned long long)checksum_mismatches);
       std::printf("  GPU verify errors %llu, host spot-check errors %llu over %s  ->  %s\n",
                   (unsigned long long)gpu_errors, (unsigned long long)spot_errors, fmt_bytes(spot_bytes).c_str(),
-                  ok ? "DATA CORRECT" : "DATA CORRUPT");
+                  ok ? "DATA CORRECT" : "VERIFICATION FAILED");
       std::printf("  times: alloc %.2fs, fill+verify %.2fs, verify2 %.2fs, spot %.2fs\n", t_alloc, t_fill_verify,
                   t_verify2, t_spot);
 
@@ -430,6 +445,9 @@ int main(int argc, char** argv) {
       run["memory"] = mem;
       run["per_gpu"] = per;
       run["gpu_verify_errors"] = gpu_errors;
+      run["gpu_verify_words"] = checked_words;
+      run["gpu_incomplete_page_passes"] = incomplete_passes;
+      run["gpu_checksum_mismatches"] = checksum_mismatches;
       run["host_spot_check_errors"] = spot_errors;
       run["host_spot_check_bytes"] = spot_bytes;
       run["time_alloc_s"] = t_alloc;

@@ -50,6 +50,12 @@ interleaved pages without overwriting the historical reports.
 .\build\bin\vyr_vram.exe --sizes 0.00006103515625,0.25006103515625,0.5 --policy interleave --out build/tails.json
 ```
 
+For each completed run, `gpu_verify_words` must equal twice the allocated
+number of 32-bit words. Both `gpu_incomplete_page_passes` and
+`gpu_checksum_mismatches` must be zero. The additional counting work
+changes the timed verification kernel. Recheck bandwidth and residency
+before comparing with the older measurements.
+
 Check allocation sizes, both error counts and the number of bytes sampled
 on the host. A missing PCIe rate now yields `pass_data_residency_unknown`
 when the data is correct. The corresponding aggregate residency values are

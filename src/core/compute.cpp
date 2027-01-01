@@ -49,15 +49,17 @@ void Fill(uint3 g : SV_GroupID, uint gi : SV_GroupIndex) {
   }
 }
 
-// ---- Verify: same args; U1[0] += mismatches, U1[4] += checksum ---------------
+// ---- Verify: U1[0] += mismatches, U1[4] += checksum, optional U1[8] += word count
 groupshared uint gs_err[GROUP];
 groupshared uint gs_sum[GROUP];
+groupshared uint gs_count[GROUP];
 [numthreads(GROUP,1,1)]
 void Verify(uint3 g : SV_GroupID, uint gi : SV_GroupIndex) {
-  uint err = 0, sum = 0;
+  uint err = 0, sum = 0, count = 0;
   for (uint v = thread_id(g, gi); v < c0; v += thread_count()) {
     uint w = v * 4;
     uint4 d = U0.Load4(v * 16);
+    count += 4;
     [unroll] for (uint k = 0; k < 4; ++k) {
       err += (d[k] != expected_word(w + k)) ? 1 : 0;
       sum += d[k];
@@ -67,16 +69,27 @@ void Verify(uint3 g : SV_GroupID, uint gi : SV_GroupIndex) {
   if (t < c4) {
     uint w = c0 * 4 + t;
     uint d = U0.Load(w * 4);
+    ++count;
     err += (d != expected_word(w)) ? 1 : 0;
     sum += d;
   }
   gs_err[gi] = err; gs_sum[gi] = sum;
+  if (c5) gs_count[gi] = count;
   GroupMemoryBarrierWithGroupSync();
   for (uint s = GROUP / 2; s > 0; s >>= 1) {
-    if (gi < s) { gs_err[gi] += gs_err[gi + s]; gs_sum[gi] += gs_sum[gi + s]; }
+    if (gi < s) {
+      gs_err[gi] += gs_err[gi + s];
+      gs_sum[gi] += gs_sum[gi + s];
+      if (c5) gs_count[gi] += gs_count[gi + s];
+    }
     GroupMemoryBarrierWithGroupSync();
   }
-  if (gi == 0) { uint o; U1.InterlockedAdd(0, gs_err[0], o); U1.InterlockedAdd(4, gs_sum[0], o); }
+  if (gi == 0) {
+    uint o;
+    U1.InterlockedAdd(0, gs_err[0], o);
+    U1.InterlockedAdd(4, gs_sum[0], o);
+    if (c5) U1.InterlockedAdd(8, gs_count[0], o);
+  }
 }
 
 // ---- HashWork: c0 = n, c1 = base_index, c2 = iters, c3 = use_src ------------
@@ -216,8 +229,9 @@ void ComputeKernels::fill(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRES
 
 void ComputeKernels::verify(ID3D12GraphicsCommandList* l, D3D12_GPU_VIRTUAL_ADDRESS src,
                             D3D12_GPU_VIRTUAL_ADDRESS result, uint64_t nwords, uint64_t base_word,
-                            uint32_t seed) const {
-  const auto a = vector_args(nwords, base_word, seed);
+                            uint32_t seed, bool count_words) const {
+  auto a = vector_args(nwords, base_word, seed);
+  a.c[5] = count_words;
   dispatch(l, Kernel::Verify, src, result, a, a.c[0]);
 }
 

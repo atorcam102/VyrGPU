@@ -24,7 +24,7 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 - ✅ Residency proof by on-GPU bandwidth; overcommit classification (20 GiB → 19.25 resident + 0.75 RAM)
 - 🟡 Replication API exists (`LogicalSpace::replicate`), not yet benchmarked
 - ⏳ Run `logical_space_checks` on two GPUs, including partial vectors and guard words, then revalidate
-  `vyr_vram` with a partial final page.
+  `vyr_vram` with a partial final page. Check word counts and checksums from both passes.
   Check allocation retries, proportional placement across calls, replica budgets,
   write invalidation, timestamp batches and transfers in both directions.
 - ⏳ Migration of hot pages, eviction policy driven by DXGI budget notifications

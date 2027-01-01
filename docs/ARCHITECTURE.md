@@ -76,6 +76,11 @@ Each binding can address up to 4 GiB because HLSL uses 32-bit byte offsets.
 Larger logical allocations use multiple bindings. Pattern indices can span
 64 bits. Generated hash inputs must fit in 32 bits.
 
+`vyr_vram` requests an extra counter from the verification shader. Each
+page must report its full word count in both passes. The two checksums
+must agree, in addition to the GPU mismatch and host spot checks. This
+keeps an untouched, zeroed error counter from passing on its own.
+
 Automatic capacity calibration uses a heuristic. A page reading below
 four times the theoretical PCIe payload rate is treated as nonlocal.
 The tool lowers that GPU's limit and retries a maximum-size allocation.

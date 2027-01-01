@@ -120,7 +120,7 @@ void check_kernel_ranges(Gpu& gpu) {
     auto order = uav_barrier();
     kernels.fill(l, b, n, base, seed);
     l->ResourceBarrier(1, &order);
-    kernels.verify(l, b, c, n, base, seed);
+    kernels.verify(l, b, c, n, base, seed, true);
     l->ResourceBarrier(1, &order);
     kernels.axpy(l, b, a, n);
     l->ResourceBarrier(1, &order);
@@ -147,7 +147,7 @@ void check_kernel_ranges(Gpu& gpu) {
       sum += word;
       reduced += expected;
     }
-    ok &= out[count + 1] == sum && out[count + 4] == reduced;
+    ok &= out[count + 1] == sum && out[count + 2] == n && out[count + 4] == reduced;
     readback->Unmap(0, &none);
     require(ok, "Incorrect partial-vector result, checksum or guard word");
   }
