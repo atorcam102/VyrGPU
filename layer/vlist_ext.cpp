@@ -6,6 +6,8 @@
 // dropped and logged.
 #include "vlist.h"
 
+#include <algorithm>
+#include <iterator>
 #include <vector>
 
 namespace vyrl {
@@ -53,7 +55,7 @@ void VList::AtomicCopyBufferUINT64(ID3D12Resource* dst, UINT64 doff, ID3D12Resou
   atomic_copy(true, dst, doff, src, soff, n, deps, ranges);
 }
 void VList::atomic_copy(bool wide, ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff,
-                        UINT n, ID3D12Resource* const* deps, const D3D12_SUBRESOURCE_RANGE_UINT64* ranges) {
+                        UINT n, ID3D12Resource* const* deps, const D3D12_SUBRESOURCE_RANGE_UINT64* ranges) try {
   has_copy_ = true;
   note_readback(dst, {doff, wide ? sizeof(UINT64) : sizeof(UINT)});
   auto copy = wide ? &ID3D12GraphicsCommandList1::AtomicCopyBufferUINT64
@@ -73,6 +75,8 @@ void VList::atomic_copy(bool wide, ID3D12Resource* dst, UINT64 doff, ID3D12Resou
       return hr;
     });
   }
+} catch (const std::bad_alloc&) {
+  recording_error_ = E_OUTOFMEMORY;
 }
 void VList::OMSetDepthBounds(FLOAT a, FLOAT b) { FOR_G lv<ID3D12GraphicsCommandList1>(1, g)->OMSetDepthBounds(a, b); }
 void VList::SetSamplePositions(UINT s, UINT p, D3D12_SAMPLE_POSITION* pos) {
@@ -87,16 +91,11 @@ void VList::SetViewInstanceMask(UINT m) { FOR_G lv<ID3D12GraphicsCommandList1>(1
 
 // ---- 2, 3 -------------------------------------------------------------------
 void VList::WriteBufferImmediate(UINT n, const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER* p,
-                                 const D3D12_WRITEBUFFERIMMEDIATE_MODE* m) {
+                                 const D3D12_WRITEBUFFERIMMEDIATE_MODE* m) try {
   if (!n) return;
   has_copy_ = true;
   // Keep the address, not a pointer to a possibly short-lived alias.
-  try {
-    for (UINT i = 0; i < n; ++i) immediate_writes.push_back(p[i].Dest);
-  } catch (const std::bad_alloc&) {
-    recording_error_ = E_OUTOFMEMORY;
-    return;
-  }
+  for (UINT i = 0; i < n; ++i) immediate_writes.push_back(p[i].Dest);
   std::vector<D3D12_WRITEBUFFERIMMEDIATE_MODE> modes;
   if (m && replay_wanted()) modes.assign(m, m + n);
   std::vector<D3D12_WRITEBUFFERIMMEDIATE_PARAMETER> t(p, p + n);
@@ -110,6 +109,8 @@ void VList::WriteBufferImmediate(UINT n, const D3D12_WRITEBUFFERIMMEDIATE_PARAME
       return hr;
     });
   }
+} catch (const std::bad_alloc&) {
+  recording_error_ = E_OUTOFMEMORY;
 }
 void VList::SetProtectedResourceSession(ID3D12ProtectedResourceSession* s) {
   if (s) { dropped("SetProtectedResourceSession"); return; }
@@ -120,7 +121,9 @@ void VList::SetProtectedResourceSession(ID3D12ProtectedResourceSession* s) {
 void VList::BeginRenderPass(UINT n, const D3D12_RENDER_PASS_RENDER_TARGET_DESC* rts,
                             const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC* ds, D3D12_RENDER_PASS_FLAGS flags) {
   gpu_work_ = true;
-  std::vector<D3D12_RENDER_PASS_RENDER_TARGET_DESC> t(rts, rts + n);
+  D3D12_RENDER_PASS_RENDER_TARGET_DESC t[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT];
+  if (n > std::size(t) || (n && !rts)) { recording_error_ = E_INVALIDARG; return; }
+  if (n) std::copy_n(rts, n, t);
   FOR_G {
     for (UINT i = 0; i < n; ++i) {
       t[i].cpuDescriptor = dev_->xlate_cpu(rts[i].cpuDescriptor, g);
@@ -143,7 +146,7 @@ void VList::BeginRenderPass(UINT n, const D3D12_RENDER_PASS_RENDER_TARGET_DESC* 
         d.StencilEndingAccess.Resolve.pDstResource = R(ds->StencilEndingAccess.Resolve.pDstResource, g);
       }
     }
-    lv<ID3D12GraphicsCommandList4>(4, g)->BeginRenderPass(n, t.data(), ds ? &d : nullptr, flags);
+    lv<ID3D12GraphicsCommandList4>(4, g)->BeginRenderPass(n, n ? t : nullptr, ds ? &d : nullptr, flags);
   }
 }
 void VList::EndRenderPass() { FOR_G lv<ID3D12GraphicsCommandList4>(4, g)->EndRenderPass(); }
@@ -174,7 +177,8 @@ void VList::RSSetShadingRateImage(ID3D12Resource* img) {
 void VList::DispatchMesh(UINT x, UINT y, UINT z) { gpu_work_ = true; FOR_G lv<ID3D12GraphicsCommandList6>(6, g)->DispatchMesh(x, y, z); }
 
 // ---- 7: enhanced barriers ----------------------------------------------------
-void VList::Barrier(UINT32 n, const D3D12_BARRIER_GROUP* groups) {
+void VList::Barrier(UINT32 n, const D3D12_BARRIER_GROUP* groups) try {
+  if (!n) return;
   std::vector<D3D12_BARRIER_GROUP> t(groups, groups + n);
   std::vector<std::vector<D3D12_TEXTURE_BARRIER>> tex(n);
   std::vector<std::vector<D3D12_BUFFER_BARRIER>> buf(n);
@@ -223,6 +227,8 @@ void VList::Barrier(UINT32 n, const D3D12_BARRIER_GROUP* groups) {
       });
     }
   }
+} catch (const std::bad_alloc&) {
+  recording_error_ = E_OUTOFMEMORY;
 }
 
 // ---- 8, 9 ---------------------------------------------------------------------

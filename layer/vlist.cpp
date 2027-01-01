@@ -1,5 +1,7 @@
 #include "vlist.h"
 
+#include <algorithm>
+#include <iterator>
 #include <vector>
 
 namespace vyrl {
@@ -120,7 +122,7 @@ void VList::DrawInstanced(UINT a, UINT b, UINT c, UINT d) { gpu_work_ = true; FO
 void VList::DrawIndexedInstanced(UINT a, UINT b, UINT c, INT d, UINT e) { gpu_work_ = true; FOR_G l[g]->DrawIndexedInstanced(a, b, c, d, e); }
 void VList::Dispatch(UINT x, UINT y, UINT z) { gpu_work_ = true; FOR_G l[g]->Dispatch(x, y, z); }
 
-void VList::CopyBufferRegion(ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff, UINT64 n) {
+void VList::CopyBufferRegion(ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff, UINT64 n) try {
   has_copy_ = true;
   note_readback(dst, {doff, n});
   const bool rec = replay_wanted();
@@ -132,10 +134,12 @@ void VList::CopyBufferRegion(ID3D12Resource* dst, UINT64 doff, ID3D12Resource* s
       return S_OK;
     });
   }
+} catch (const std::bad_alloc&) {
+  recording_error_ = E_OUTOFMEMORY;
 }
 
 void VList::CopyTextureRegion(const D3D12_TEXTURE_COPY_LOCATION* dst, UINT x, UINT y, UINT z,
-                              const D3D12_TEXTURE_COPY_LOCATION* src, const D3D12_BOX* box) {
+                              const D3D12_TEXTURE_COPY_LOCATION* src, const D3D12_BOX* box) try {
   has_copy_ = true;
   note_texture_readback(*dst, x, y, z, *src, box);
   const bool rec = replay_wanted();
@@ -151,9 +155,11 @@ void VList::CopyTextureRegion(const D3D12_TEXTURE_COPY_LOCATION* dst, UINT x, UI
       return S_OK;
     });
   }
+} catch (const std::bad_alloc&) {
+  recording_error_ = E_OUTOFMEMORY;
 }
 
-void VList::CopyResource(ID3D12Resource* dst, ID3D12Resource* src) {
+void VList::CopyResource(ID3D12Resource* dst, ID3D12Resource* src) try {
   has_copy_ = true;
   note_readback(dst, {0, V_<VResource>(dst)->desc_.Width});
   const bool rec = replay_wanted();
@@ -165,6 +171,8 @@ void VList::CopyResource(ID3D12Resource* dst, ID3D12Resource* src) {
       return S_OK;
     });
   }
+} catch (const std::bad_alloc&) {
+  recording_error_ = E_OUTOFMEMORY;
 }
 
 void VList::CopyTiles(ID3D12Resource* t, const D3D12_TILED_RESOURCE_COORDINATE* c, const D3D12_TILE_REGION_SIZE* s,
@@ -184,7 +192,8 @@ void VList::OMSetBlendFactor(const FLOAT f[4]) { FOR_G l[g]->OMSetBlendFactor(f)
 void VList::OMSetStencilRef(UINT s) { FOR_G l[g]->OMSetStencilRef(s); }
 void VList::SetPipelineState(ID3D12PipelineState* p) { FOR_G l[g]->SetPipelineState(P(p, g)); }
 
-void VList::ResourceBarrier(UINT n, const D3D12_RESOURCE_BARRIER* b) {
+void VList::ResourceBarrier(UINT n, const D3D12_RESOURCE_BARRIER* b) try {
+  if (!n) return;
   std::vector<D3D12_RESOURCE_BARRIER> t(b, b + n);
   FOR_G {
     for (UINT i = 0; i < n; ++i) {
@@ -203,14 +212,17 @@ void VList::ResourceBarrier(UINT n, const D3D12_RESOURCE_BARRIER* b) {
       return S_OK;
     });
   }
+} catch (const std::bad_alloc&) {
+  recording_error_ = E_OUTOFMEMORY;
 }
 
 void VList::ExecuteBundle(ID3D12GraphicsCommandList* b) { gpu_work_ = true; FOR_G l[g]->ExecuteBundle(V_<VList>(b)->l[g].Get()); }
 
 void VList::SetDescriptorHeaps(UINT n, ID3D12DescriptorHeap* const* h) {
-  ID3D12DescriptorHeap* t[8];
+  ID3D12DescriptorHeap* t[D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES];
+  if (n > std::size(t) || (n && !h)) { recording_error_ = E_INVALIDARG; return; }
   FOR_G {
-    for (UINT i = 0; i < n && i < 8; ++i) t[i] = h[i] ? V_<VDescHeap>(h[i])->h[g].Get() : nullptr;
+    for (UINT i = 0; i < n; ++i) t[i] = h[i] ? V_<VDescHeap>(h[i])->h[g].Get() : nullptr;
     l[g]->SetDescriptorHeaps(n, t);
   }
 }
@@ -260,32 +272,37 @@ void VList::IASetIndexBuffer(const D3D12_INDEX_BUFFER_VIEW* v) {
 }
 
 void VList::IASetVertexBuffers(UINT s, UINT n, const D3D12_VERTEX_BUFFER_VIEW* v) {
-  std::vector<D3D12_VERTEX_BUFFER_VIEW> t(v ? v : nullptr, v ? v + n : nullptr);
+  D3D12_VERTEX_BUFFER_VIEW t[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+  if (n > std::size(t)) { recording_error_ = E_INVALIDARG; return; }
+  if (v) std::copy_n(v, n, t);
   FOR_G {
     if (!v) { l[g]->IASetVertexBuffers(s, n, nullptr); continue; }
     for (UINT i = 0; i < n; ++i) t[i].BufferLocation = dev_->xlate_va(v[i].BufferLocation, g);
-    l[g]->IASetVertexBuffers(s, n, t.data());
+    l[g]->IASetVertexBuffers(s, n, t);
   }
 }
 
 void VList::SOSetTargets(UINT s, UINT n, const D3D12_STREAM_OUTPUT_BUFFER_VIEW* v) {
-  std::vector<D3D12_STREAM_OUTPUT_BUFFER_VIEW> t(v ? v : nullptr, v ? v + n : nullptr);
+  D3D12_STREAM_OUTPUT_BUFFER_VIEW t[D3D12_SO_BUFFER_SLOT_COUNT];
+  if (n > std::size(t)) { recording_error_ = E_INVALIDARG; return; }
+  if (v) std::copy_n(v, n, t);
   FOR_G {
     if (!v) { l[g]->SOSetTargets(s, n, nullptr); continue; }
     for (UINT i = 0; i < n; ++i) {
       t[i].BufferLocation = dev_->xlate_va(v[i].BufferLocation, g);
       t[i].BufferFilledSizeLocation = dev_->xlate_va(v[i].BufferFilledSizeLocation, g);
     }
-    l[g]->SOSetTargets(s, n, t.data());
+    l[g]->SOSetTargets(s, n, t);
   }
 }
 
 void VList::OMSetRenderTargets(UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* rt, BOOL single,
                                const D3D12_CPU_DESCRIPTOR_HANDLE* ds) {
-  D3D12_CPU_DESCRIPTOR_HANDLE t[8];
+  D3D12_CPU_DESCRIPTOR_HANDLE t[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT];
+  if (n > std::size(t) || (n && !rt)) { recording_error_ = E_INVALIDARG; return; }
   FOR_G {
     UINT cnt = single ? (n ? 1 : 0) : n;
-    for (UINT i = 0; i < cnt && i < 8; ++i) t[i] = dev_->xlate_cpu(rt[i], g);
+    for (UINT i = 0; i < cnt; ++i) t[i] = dev_->xlate_cpu(rt[i], g);
     D3D12_CPU_DESCRIPTOR_HANDLE d;
     if (ds) d = dev_->xlate_cpu(*ds, g);
     l[g]->OMSetRenderTargets(n, rt ? t : nullptr, single, ds ? &d : nullptr);
