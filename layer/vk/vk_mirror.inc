@@ -15551,24 +15551,6 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdExecuteCommands(VkCommandBuffer c
     d->fn[g].vkCmdExecuteCommands(c.h(commandBuffer), commandBufferCount, c.harr(pCommandBuffers, commandBufferCount));
   }
 }
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateSharedSwapchainsKHR(VkDevice device, uint32_t swapchainCount, const VkSwapchainCreateInfoKHR* pCreateInfos, const VkAllocationCallbacks* pAllocator, VkSwapchainKHR* pSwapchains) {
-  Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkCreateSharedSwapchainsKHR>(g_fallback[143])(device, swapchainCount, pCreateInfos, pAllocator, pSwapchains);
-  VkResult r = d->fn[0].vkCreateSharedSwapchainsKHR(device, swapchainCount, pCreateInfos, pAllocator, pSwapchains);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  const uint64_t n = swapchainCount;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkSwapchainKHR* tmp = c.alloc<VkSwapchainKHR>(n);
-    memset(tmp, 0, sizeof(VkSwapchainKHR) * size_t(n));
-    VkResult rg = d->fn[g].vkCreateSharedSwapchainsKHR(c.h(device), swapchainCount, x_VkSwapchainCreateInfoKHR(c, pCreateInfos, swapchainCount), pAllocator, tmp);
-    if (rg < 0) vlog("vkCreateSharedSwapchainsKHR failed on GPU%d: %d", g, rg);
-    for (uint64_t i = 0; i < n; ++i)
-      if (pSwapchains[i] && tmp[i]) d->put(HT_VkSwapchainKHR, g, reinterpret_cast<uint64_t>(pSwapchains[i]), reinterpret_cast<uint64_t>(tmp[i]));
-  }
-  return r;
-}
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkSwapchainKHR* pSwapchain);
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain, const VkAllocationCallbacks* pAllocator);
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkGetSwapchainImagesKHR(VkDevice device, VkSwapchainKHR swapchain, uint32_t* pSwapchainImageCount, VkImage* pSwapchainImages);
@@ -15936,17 +15918,6 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdPushDescriptorSetWithTemplate(VkC
     d->fn[g].vkCmdPushDescriptorSetWithTemplate(c.h(commandBuffer), c.h(descriptorUpdateTemplate), c.h(layout), set, translate_template_data(c, descriptorUpdateTemplate, pData));
   }
 }
-extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkSetHdrMetadataEXT(VkDevice device, uint32_t swapchainCount, const VkSwapchainKHR* pSwapchains, const VkHdrMetadataEXT* pMetadata) {
-  Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkSetHdrMetadataEXT>(g_fallback[194])(device, swapchainCount, pSwapchains, pMetadata);
-  d->fn[0].vkSetHdrMetadataEXT(device, swapchainCount, pSwapchains, pMetadata);
-  if (!d->mirror) return;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    d->fn[g].vkSetHdrMetadataEXT(c.h(device), swapchainCount, c.harr(pSwapchains, swapchainCount), x_VkHdrMetadataEXT(c, pMetadata, swapchainCount));
-  }
-}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdSetViewportWScalingNV(VkCommandBuffer commandBuffer, uint32_t firstViewport, uint32_t viewportCount, const VkViewportWScalingNV* pViewportWScalings) {
   Dev* d = dev_of(commandBuffer);
   if (!d) return reinterpret_cast<PFN_vkCmdSetViewportWScalingNV>(g_fallback[198])(commandBuffer, firstViewport, viewportCount, pViewportWScalings);
@@ -16069,17 +16040,6 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkMergeValidationCachesEXT(VkDevic
     if (rg < 0) vlog("vkMergeValidationCachesEXT failed on GPU%d: %d", g, rg);
   }
   return r;
-}
-extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkSetLocalDimmingAMD(VkDevice device, VkSwapchainKHR swapChain, VkBool32 localDimmingEnable) {
-  Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkSetLocalDimmingAMD>(g_fallback[218])(device, swapChain, localDimmingEnable);
-  d->fn[0].vkSetLocalDimmingAMD(device, swapChain, localDimmingEnable);
-  if (!d->mirror) return;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    d->fn[g].vkSetLocalDimmingAMD(c.h(device), c.h(swapChain), localDimmingEnable);
-  }
 }
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkSetDebugUtilsObjectNameEXT(VkDevice device, const VkDebugUtilsObjectNameInfoEXT* pNameInfo) {
   Dev* d = dev_of(device);
@@ -17892,32 +17852,6 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkSetDeviceMemoryPriorityEXT(VkDevice 
     d->fn[g].vkSetDeviceMemoryPriorityEXT(c.h(device), c.h(memory), priority);
   }
 }
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkWaitForPresent2KHR(VkDevice device, VkSwapchainKHR swapchain, const VkPresentWait2InfoKHR* pPresentWait2Info) {
-  Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkWaitForPresent2KHR>(g_fallback[438])(device, swapchain, pPresentWait2Info);
-  VkResult r = d->fn[0].vkWaitForPresent2KHR(device, swapchain, pPresentWait2Info);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkResult rg = d->fn[g].vkWaitForPresent2KHR(c.h(device), c.h(swapchain), x_VkPresentWait2InfoKHR(c, pPresentWait2Info, 1));
-    if (rg < 0) vlog("vkWaitForPresent2KHR failed on GPU%d: %d", g, rg);
-  }
-  return r;
-}
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkWaitForPresentKHR(VkDevice device, VkSwapchainKHR swapchain, uint64_t presentId, uint64_t timeout) {
-  Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkWaitForPresentKHR>(g_fallback[439])(device, swapchain, presentId, timeout);
-  VkResult r = d->fn[0].vkWaitForPresentKHR(device, swapchain, presentId, timeout);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkResult rg = d->fn[g].vkWaitForPresentKHR(c.h(device), c.h(swapchain), presentId, timeout);
-    if (rg < 0) vlog("vkWaitForPresentKHR failed on GPU%d: %d", g, rg);
-  }
-  return r;
-}
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdBeginRendering(VkCommandBuffer commandBuffer, const VkRenderingInfo* pRenderingInfo) {
   Dev* d = dev_of(commandBuffer);
   if (!d) return reinterpret_cast<PFN_vkCmdBeginRendering>(g_fallback[440])(commandBuffer, pRenderingInfo);
@@ -18076,19 +18010,6 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdSetDepthBias2EXT(VkCommandBuffer 
     d->fn[g].vkCmdSetDepthBias2EXT(c.h(commandBuffer), x_VkDepthBiasInfoEXT(c, pDepthBiasInfo, 1));
   }
 }
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkReleaseSwapchainImagesKHR(VkDevice device, const VkReleaseSwapchainImagesInfoKHR* pReleaseInfo) {
-  Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkReleaseSwapchainImagesKHR>(g_fallback[474])(device, pReleaseInfo);
-  VkResult r = d->fn[0].vkReleaseSwapchainImagesKHR(device, pReleaseInfo);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkResult rg = d->fn[g].vkReleaseSwapchainImagesKHR(c.h(device), x_VkReleaseSwapchainImagesInfoKHR(c, pReleaseInfo, 1));
-    if (rg < 0) vlog("vkReleaseSwapchainImagesKHR failed on GPU%d: %d", g, rg);
-  }
-  return r;
-}
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkMapMemory2(VkDevice device, const VkMemoryMapInfo* pMemoryMapInfo, void** ppData);
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkUnmapMemory2(VkDevice device, const VkMemoryUnmapInfo* pMemoryUnmapInfo);
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateShadersEXT(VkDevice device, uint32_t createInfoCount, const VkShaderCreateInfoEXT* pCreateInfos, const VkAllocationCallbacks* pAllocator, VkShaderEXT* pShaders) {
@@ -18132,19 +18053,6 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdBindShadersEXT(VkCommandBuffer co
     Ctx c{d, g, &arena()};
     d->fn[g].vkCmdBindShadersEXT(c.h(commandBuffer), stageCount, pStages, c.harr(pShaders, stageCount));
   }
-}
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkSetSwapchainPresentTimingQueueSizeEXT(VkDevice device, VkSwapchainKHR swapchain, uint32_t size) {
-  Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkSetSwapchainPresentTimingQueueSizeEXT>(g_fallback[482])(device, swapchain, size);
-  VkResult r = d->fn[0].vkSetSwapchainPresentTimingQueueSizeEXT(device, swapchain, size);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkResult rg = d->fn[g].vkSetSwapchainPresentTimingQueueSizeEXT(c.h(device), c.h(swapchain), size);
-    if (rg < 0) vlog("vkSetSwapchainPresentTimingQueueSizeEXT failed on GPU%d: %d", g, rg);
-  }
-  return r;
 }
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateGpaSessionAMD(VkDevice device, const VkGpaSessionCreateInfoAMD* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkGpaSessionAMD* pGpaSession) {
   Dev* d = dev_of(device);
@@ -18302,43 +18210,6 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkCmdBindDescriptorBufferEmbeddedSampl
   for (int g = 1; g < d->n; ++g) {
     Ctx c{d, g, &arena()};
     d->fn[g].vkCmdBindDescriptorBufferEmbeddedSamplers2EXT(c.h(commandBuffer), x_VkBindDescriptorBufferEmbeddedSamplersInfoEXT(c, pBindDescriptorBufferEmbeddedSamplersInfo, 1));
-  }
-}
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkSetLatencySleepModeNV(VkDevice device, VkSwapchainKHR swapchain, const VkLatencySleepModeInfoNV* pSleepModeInfo) {
-  Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkSetLatencySleepModeNV>(g_fallback[504])(device, swapchain, pSleepModeInfo);
-  VkResult r = d->fn[0].vkSetLatencySleepModeNV(device, swapchain, pSleepModeInfo);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkResult rg = d->fn[g].vkSetLatencySleepModeNV(c.h(device), c.h(swapchain), x_VkLatencySleepModeInfoNV(c, pSleepModeInfo, 1));
-    if (rg < 0) vlog("vkSetLatencySleepModeNV failed on GPU%d: %d", g, rg);
-  }
-  return r;
-}
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkLatencySleepNV(VkDevice device, VkSwapchainKHR swapchain, const VkLatencySleepInfoNV* pSleepInfo) {
-  Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkLatencySleepNV>(g_fallback[505])(device, swapchain, pSleepInfo);
-  VkResult r = d->fn[0].vkLatencySleepNV(device, swapchain, pSleepInfo);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkResult rg = d->fn[g].vkLatencySleepNV(c.h(device), c.h(swapchain), x_VkLatencySleepInfoNV(c, pSleepInfo, 1));
-    if (rg < 0) vlog("vkLatencySleepNV failed on GPU%d: %d", g, rg);
-  }
-  return r;
-}
-extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkSetLatencyMarkerNV(VkDevice device, VkSwapchainKHR swapchain, const VkSetLatencyMarkerInfoNV* pLatencyMarkerInfo) {
-  Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkSetLatencyMarkerNV>(g_fallback[506])(device, swapchain, pLatencyMarkerInfo);
-  d->fn[0].vkSetLatencyMarkerNV(device, swapchain, pLatencyMarkerInfo);
-  if (!d->mirror) return;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    d->fn[g].vkSetLatencyMarkerNV(c.h(device), c.h(swapchain), x_VkSetLatencyMarkerInfoNV(c, pLatencyMarkerInfo, 1));
   }
 }
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkQueueNotifyOutOfBandNV(VkQueue queue, const VkOutOfBandQueueTypeInfoNV* pQueueTypeInfo) {
@@ -19258,7 +19129,6 @@ static const WrappedFn kWrapped[] = {
   {"vkCmdNextSubpass", 140, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdNextSubpass)},
   {"vkCmdEndRenderPass", 141, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdEndRenderPass)},
   {"vkCmdExecuteCommands", 142, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdExecuteCommands)},
-  {"vkCreateSharedSwapchainsKHR", 143, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCreateSharedSwapchainsKHR)},
   {"vkCreateSwapchainKHR", 144, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCreateSwapchainKHR)},
   {"vkDestroySwapchainKHR", 145, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkDestroySwapchainKHR)},
   {"vkGetSwapchainImagesKHR", 146, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkGetSwapchainImagesKHR)},
@@ -19294,7 +19164,6 @@ static const WrappedFn kWrapped[] = {
   {"vkDestroyDescriptorUpdateTemplate", 191, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkDestroyDescriptorUpdateTemplate)},
   {"vkUpdateDescriptorSetWithTemplate", 192, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkUpdateDescriptorSetWithTemplate)},
   {"vkCmdPushDescriptorSetWithTemplate", 193, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdPushDescriptorSetWithTemplate)},
-  {"vkSetHdrMetadataEXT", 194, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSetHdrMetadataEXT)},
   {"vkCmdSetViewportWScalingNV", 198, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdSetViewportWScalingNV)},
   {"vkCmdSetDiscardRectangleEXT", 199, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdSetDiscardRectangleEXT)},
   {"vkCmdSetDiscardRectangleEnableEXT", 200, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdSetDiscardRectangleEnableEXT)},
@@ -19310,7 +19179,6 @@ static const WrappedFn kWrapped[] = {
   {"vkCreateValidationCacheEXT", 212, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCreateValidationCacheEXT)},
   {"vkDestroyValidationCacheEXT", 213, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkDestroyValidationCacheEXT)},
   {"vkMergeValidationCachesEXT", 215, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkMergeValidationCachesEXT)},
-  {"vkSetLocalDimmingAMD", 218, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSetLocalDimmingAMD)},
   {"vkSetDebugUtilsObjectNameEXT", 220, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSetDebugUtilsObjectNameEXT)},
   {"vkSetDebugUtilsObjectTagEXT", 221, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSetDebugUtilsObjectTagEXT)},
   {"vkQueueBeginDebugUtilsLabelEXT", 222, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkQueueBeginDebugUtilsLabelEXT)},
@@ -19468,8 +19336,6 @@ static const WrappedFn kWrapped[] = {
   {"vkCmdSetDescriptorBufferOffsetsEXT", 430, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdSetDescriptorBufferOffsetsEXT)},
   {"vkCmdBindDescriptorBufferEmbeddedSamplersEXT", 431, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdBindDescriptorBufferEmbeddedSamplersEXT)},
   {"vkSetDeviceMemoryPriorityEXT", 437, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSetDeviceMemoryPriorityEXT)},
-  {"vkWaitForPresent2KHR", 438, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkWaitForPresent2KHR)},
-  {"vkWaitForPresentKHR", 439, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkWaitForPresentKHR)},
   {"vkCmdBeginRendering", 440, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdBeginRendering)},
   {"vkCmdEndRendering", 441, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdEndRendering)},
   {"vkCmdEndRendering2KHR", 442, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdEndRendering2KHR)},
@@ -19483,13 +19349,11 @@ static const WrappedFn kWrapped[] = {
   {"vkBindOpticalFlowSessionImageNV", 468, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkBindOpticalFlowSessionImageNV)},
   {"vkCmdOpticalFlowExecuteNV", 469, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdOpticalFlowExecuteNV)},
   {"vkCmdSetDepthBias2EXT", 473, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdSetDepthBias2EXT)},
-  {"vkReleaseSwapchainImagesKHR", 474, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkReleaseSwapchainImagesKHR)},
   {"vkMapMemory2", 476, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkMapMemory2)},
   {"vkUnmapMemory2", 477, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkUnmapMemory2)},
   {"vkCreateShadersEXT", 478, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCreateShadersEXT)},
   {"vkDestroyShaderEXT", 479, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkDestroyShaderEXT)},
   {"vkCmdBindShadersEXT", 481, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdBindShadersEXT)},
-  {"vkSetSwapchainPresentTimingQueueSizeEXT", 482, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSetSwapchainPresentTimingQueueSizeEXT)},
   {"vkCreateGpaSessionAMD", 486, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCreateGpaSessionAMD)},
   {"vkDestroyGpaSessionAMD", 487, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkDestroyGpaSessionAMD)},
   {"vkCmdBeginGpaSessionAMD", 490, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdBeginGpaSessionAMD)},
@@ -19503,9 +19367,6 @@ static const WrappedFn kWrapped[] = {
   {"vkCmdPushDescriptorSetWithTemplate2", 501, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdPushDescriptorSetWithTemplate2)},
   {"vkCmdSetDescriptorBufferOffsets2EXT", 502, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdSetDescriptorBufferOffsets2EXT)},
   {"vkCmdBindDescriptorBufferEmbeddedSamplers2EXT", 503, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT)},
-  {"vkSetLatencySleepModeNV", 504, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSetLatencySleepModeNV)},
-  {"vkLatencySleepNV", 505, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkLatencySleepNV)},
-  {"vkSetLatencyMarkerNV", 506, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSetLatencyMarkerNV)},
   {"vkQueueNotifyOutOfBandNV", 508, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkQueueNotifyOutOfBandNV)},
   {"vkSetLatencySleepModeLegacyNV", 509, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkSetLatencySleepModeLegacyNV)},
   {"vkLatencySleepLegacyNV", 510, reinterpret_cast<PFN_vkVoidFunction>(&Vyr_vkLatencySleepLegacyNV)},

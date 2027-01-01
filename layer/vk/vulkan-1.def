@@ -131,7 +131,7 @@ EXPORTS
   vkCreateSamplerYcbcrConversion=Vyr_vkCreateSamplerYcbcrConversion
   vkCreateSemaphore=Vyr_vkCreateSemaphore
   vkCreateShaderModule=Vyr_vkCreateShaderModule
-  vkCreateSharedSwapchainsKHR=Vyr_vkCreateSharedSwapchainsKHR
+  vkCreateSharedSwapchainsKHR=Vyr_vk_vkCreateSharedSwapchainsKHR
   vkCreateSwapchainKHR=Vyr_vkCreateSwapchainKHR
   vkCreateWin32SurfaceKHR=Vyr_vk_vkCreateWin32SurfaceKHR
   vkDestroyBuffer=Vyr_vkDestroyBuffer

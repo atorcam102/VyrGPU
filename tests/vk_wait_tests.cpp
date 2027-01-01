@@ -6,6 +6,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
+#include <vector>
 
 using vyrvk::wait_mirrored;
 
@@ -79,7 +81,59 @@ static void check_templates() {
   require(!layout.append(buffer), "reject an overflowing descriptor stride");
 }
 
+static void check_presentation() {
+  int tokens[2]{};
+  VkFence a = reinterpret_cast<VkFence>(&tokens[0]), b = reinterpret_cast<VkFence>(&tokens[1]);
+  VkFence fences[] = {VK_NULL_HANDLE, a, VK_NULL_HANDLE, b};
+  VkSwapchainPresentFenceInfoEXT completion{VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT, nullptr, 4, fences};
+  VkPresentIdKHR ids{VK_STRUCTURE_TYPE_PRESENT_ID_KHR, &completion};
+  VkPresentInfoKHR info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, &ids};
+  require(vyrvk::present_fences(info) == &completion, "find EXT fences behind another present structure");
+  ids.pNext = nullptr;
+  require(!vyrvk::present_fences(info), "presentation without fences");
+  require(vyrvk::present_enqueued(VK_SUCCESS) && vyrvk::present_enqueued(VK_SUBOPTIMAL_KHR) &&
+              vyrvk::present_enqueued(VK_ERROR_OUT_OF_DATE_KHR) && vyrvk::present_enqueued(VK_ERROR_SURFACE_LOST_KHR) &&
+              vyrvk::present_enqueued(VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) &&
+              vyrvk::present_enqueued(VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT),
+          "surface errors can occur after submission");
+  require(!vyrvk::present_enqueued(VK_ERROR_OUT_OF_HOST_MEMORY) &&
+              !vyrvk::present_enqueued(VK_ERROR_OUT_OF_DEVICE_MEMORY) &&
+              !vyrvk::present_enqueued(VK_ERROR_DEVICE_LOST),
+          "do not consume waits after a failed submission");
+
+  VkSubmitInfo waits{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  waits.waitSemaphoreCount = 1;
+  using Call = std::pair<const VkSubmitInfo*, VkFence>;
+  std::vector<Call> calls;
+  auto submit = [&](const VkSubmitInfo* batch, VkFence fence) {
+    calls.emplace_back(batch, fence);
+    return VK_SUCCESS;
+  };
+  require(vyrvk::submit_present_sync(waits, 4, fences, submit) == VK_SUCCESS &&
+              calls == std::vector<Call>{{&waits, a}, {nullptr, b}},
+          "one binary wait followed by the other present fence");
+  calls.clear();
+  require(vyrvk::submit_present_sync(waits, 1, fences, submit) == VK_SUCCESS &&
+              calls == std::vector<Call>{{&waits, VK_NULL_HANDLE}},
+          "wait without a present fence");
+  calls.clear();
+  waits.waitSemaphoreCount = 0;
+  require(vyrvk::submit_present_sync(waits, 0, nullptr, submit) == VK_SUCCESS && calls.empty(),
+          "no empty submission needed");
+  require(vyrvk::submit_present_sync(waits, 4, fences, submit) == VK_SUCCESS &&
+              calls == std::vector<Call>{{nullptr, a}, {nullptr, b}},
+          "signal present fences even without semaphores");
+  int attempts = 0;
+  auto fail = [&](const VkSubmitInfo*, VkFence) {
+    ++attempts;
+    return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  };
+  require(vyrvk::submit_present_sync(waits, 4, fences, fail) == VK_ERROR_OUT_OF_DEVICE_MEMORY && attempts == 1,
+          "stop on the first failed signal");
+}
+
 int main() {
+  check_presentation();
   check_families();
   check_templates();
   // GPU0 finished A and GPU1 finished B. Neither logical object is ready.

@@ -155,7 +155,7 @@ constexpr HandleType handle_type<VkVideoSessionKHR>() { return HT_VkVideoSession
 template <>
 constexpr HandleType handle_type<VkVideoSessionParametersKHR>() { return HT_VkVideoSessionParametersKHR; }
 constexpr int kCommands = 625;
-// Extensions requiring a command whose arguments cannot be translated (device addresses).
+// Extensions requiring commands that cannot be mirrored safely.
 inline const char* const kHiddenExtensions[] = {
   "VK_AMD_gpa_interface",
   "VK_EXT_descriptor_buffer",
@@ -166,6 +166,7 @@ inline const char* const kHiddenExtensions[] = {
   "VK_KHR_acceleration_structure",
   "VK_KHR_copy_memory_indirect",
   "VK_KHR_device_address_commands",
+  "VK_KHR_display_swapchain",
   "VK_KHR_pipeline_binary",
   "VK_KHR_ray_tracing_maintenance1",
   "VK_KHR_ray_tracing_pipeline",
@@ -173,6 +174,7 @@ inline const char* const kHiddenExtensions[] = {
   "VK_NV_cooperative_vector",
   "VK_NV_copy_memory_indirect",
   "VK_NV_external_compute_queue",
+  "VK_NV_low_latency2",
   "VK_NV_memory_decompression",
   "VK_NV_partitioned_acceleration_structure",
 };

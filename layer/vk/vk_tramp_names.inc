@@ -3,6 +3,7 @@
 "vkCreateDisplayPlaneSurfaceKHR",
 "vkCreateHeadlessSurfaceEXT",
 "vkCreateInstance",
+"vkCreateSharedSwapchainsKHR",
 "vkCreateWin32SurfaceKHR",
 "vkDestroyInstance",
 "vkDestroySurfaceKHR",

@@ -452,7 +452,8 @@ The new checks have been compiled only.
 
 Run `python tests/run_vk_sync.py` after a clean build on a PC with distinct
 discrete GPU models. It first runs `vk_wait_tests` for wait aggregation,
-queue matching and template layouts. The offscreen `vk_spin --sync` path
+queue matching, present submission order and template layouts. The
+offscreen `vk_spin --sync` path
 requires `VK_KHR_timeline_semaphore` and `VK_KHR_synchronization2`. It
 exercises mixed KHR and core calls, events, partial mappings, descriptor
 pool reuse and a graphics pipeline batch. The output lists optional KHR
@@ -463,8 +464,11 @@ necessary. The runner checks the invalidated lengths and partial buffer
 contents, then compares each member's final frame and ordered run hash
 with its own native rendering. Only pixel bytes contribute to frame hashes.
 
-Windowed presentation and resize, sparse bindings, non-coherent memory on
-devices that expose it and driver failures still need hardware verification.
+Windowed presentation still needs hardware verification. Check present
+fences with and without wait semaphores, resize and out-of-date surfaces,
+image release, presentation waits and HDR metadata where supported.
+Sparse bindings, non-coherent memory on devices that expose it and
+driver failures also need hardware verification.
 There are no new performance measurements.
 
 ### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)

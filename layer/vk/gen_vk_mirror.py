@@ -324,6 +324,10 @@ def decl(p):
 def categorize(name, ret, params):
     if name in CUSTOM:
         return "custom"
+    # Only the primary owns WSI objects. Offscreen images on the other
+    # members have no swapchain handle for presentation or display controls.
+    if any(canon(p.type) in ("VkSwapchainKHR", "VkReleaseSwapchainImagesInfoKHR") for p in params):
+        return "gpu0"
     last = params[-1]
     if any(canon(p.type) in ADDRESS_TYPES or (canon(p.type) in structs and has_address(p.type)) for p in params):
         return "gpu0"
@@ -496,6 +500,9 @@ for name, idx in wrapped:
 out.append("};\n")
 
 unsafe = {n for n, r, p in commands if categorize(n, r, p) == "gpu0" and re.match(r"vk(Cmd|Create|Build|Copy|Write|Convert)", n)}
+# A latency sleep asynchronously signals a timeline semaphore on the
+# presentation device. There is no matching operation on an offscreen GPU.
+unsafe.add("vkLatencySleepNV")
 hidden = set()
 for ext in REG.find("extensions"):
     for req in ext.findall("require"):
@@ -509,7 +516,7 @@ types.append("  kHandleTypes\n};\ntemplate <class T>\nconstexpr HandleType handl
 for h in nd_handles:
     types.append("template <>\nconstexpr HandleType handle_type<%s>() { return HT_%s; }\n" % (h, h))
 types.append("constexpr int kCommands = %d;\n" % len(commands))
-types.append("// Extensions requiring a command whose arguments cannot be translated (device addresses).\n")
+types.append("// Extensions requiring commands that cannot be mirrored safely.\n")
 types.append("inline const char* const kHiddenExtensions[] = {\n%s};\n" % "".join("  \"%s\",\n" % e for e in sorted(hidden)))
 types.append("extern const char* const kCommandNames[kCommands];\n")
 types.append("struct VkFns {\n")

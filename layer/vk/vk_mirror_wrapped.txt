@@ -126,7 +126,6 @@ vkCmdBeginRenderPass
 vkCmdNextSubpass
 vkCmdEndRenderPass
 vkCmdExecuteCommands
-vkCreateSharedSwapchainsKHR
 vkCreateSwapchainKHR
 vkDestroySwapchainKHR
 vkGetSwapchainImagesKHR
@@ -162,7 +161,6 @@ vkCreateDescriptorUpdateTemplate
 vkDestroyDescriptorUpdateTemplate
 vkUpdateDescriptorSetWithTemplate
 vkCmdPushDescriptorSetWithTemplate
-vkSetHdrMetadataEXT
 vkCmdSetViewportWScalingNV
 vkCmdSetDiscardRectangleEXT
 vkCmdSetDiscardRectangleEnableEXT
@@ -178,7 +176,6 @@ vkGetDeviceQueue2
 vkCreateValidationCacheEXT
 vkDestroyValidationCacheEXT
 vkMergeValidationCachesEXT
-vkSetLocalDimmingAMD
 vkSetDebugUtilsObjectNameEXT
 vkSetDebugUtilsObjectTagEXT
 vkQueueBeginDebugUtilsLabelEXT
@@ -336,8 +333,6 @@ vkCmdCuLaunchKernelNVX
 vkCmdSetDescriptorBufferOffsetsEXT
 vkCmdBindDescriptorBufferEmbeddedSamplersEXT
 vkSetDeviceMemoryPriorityEXT
-vkWaitForPresent2KHR
-vkWaitForPresentKHR
 vkCmdBeginRendering
 vkCmdEndRendering
 vkCmdEndRendering2KHR
@@ -351,13 +346,11 @@ vkDestroyOpticalFlowSessionNV
 vkBindOpticalFlowSessionImageNV
 vkCmdOpticalFlowExecuteNV
 vkCmdSetDepthBias2EXT
-vkReleaseSwapchainImagesKHR
 vkMapMemory2
 vkUnmapMemory2
 vkCreateShadersEXT
 vkDestroyShaderEXT
 vkCmdBindShadersEXT
-vkSetSwapchainPresentTimingQueueSizeEXT
 vkCreateGpaSessionAMD
 vkDestroyGpaSessionAMD
 vkCmdBeginGpaSessionAMD
@@ -371,9 +364,6 @@ vkCmdPushDescriptorSet2
 vkCmdPushDescriptorSetWithTemplate2
 vkCmdSetDescriptorBufferOffsets2EXT
 vkCmdBindDescriptorBufferEmbeddedSamplers2EXT
-vkSetLatencySleepModeNV
-vkLatencySleepNV
-vkSetLatencyMarkerNV
 vkQueueNotifyOutOfBandNV
 vkSetLatencySleepModeLegacyNV
 vkLatencySleepLegacyNV

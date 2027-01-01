@@ -1264,14 +1264,22 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkAcquireNextImage2KHR(VkDevice device, const
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* info) {
   Dev* d = dev_of(queue);
   if (!d) return FB(vkQueuePresentKHR)(queue, info);
-  if (!info->waitSemaphoreCount) return d->fn[0].vkQueuePresentKHR(queue, info);
+  const auto* completion = present_fences(*info);
+  if (completion && (completion->swapchainCount != info->swapchainCount || !completion->pFences))
+    return VK_ERROR_VALIDATION_FAILED_EXT;
+  const uint32_t nf = completion ? completion->swapchainCount : 0;
+  if (!info->waitSemaphoreCount && !nf) return d->fn[0].vkQueuePresentKHR(queue, info);
   ArenaScope as;
   VkQueue queues[kMaxGpus]{};
   VkSubmitInfo waits[kMaxGpus]{};
+  const VkFence* fences[kMaxGpus]{};
   try {
     uint32_t n = info->waitSemaphoreCount;
-    auto* stages = static_cast<VkPipelineStageFlags*>(arena().get(sizeof(VkPipelineStageFlags) * size_t(n)));
-    std::fill_n(stages, n, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    VkPipelineStageFlags* stages = nullptr;
+    if (n) {
+      stages = static_cast<VkPipelineStageFlags*>(arena().get(sizeof(VkPipelineStageFlags) * size_t(n)));
+      std::fill_n(stages, n, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    }
     for (int g = 1; g < d->n; ++g) {
       Ctx c{d, g, &arena()};
       queues[g] = c.h(queue);
@@ -1280,21 +1288,21 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkQueuePresentKHR(VkQueue queue, const VkPres
       si.waitSemaphoreCount = n;
       si.pWaitSemaphores = c.harr(info->pWaitSemaphores, n);
       si.pWaitDstStageMask = stages;
+      if (nf) fences[g] = c.harr(completion->pFences, nf);
       if (c.missing) return VK_ERROR_DEVICE_LOST;
     }
   } catch (const std::bad_alloc&) {
     return VK_ERROR_OUT_OF_HOST_MEMORY;
   }
   VkResult r = d->fn[0].vkQueuePresentKHR(queue, info);
-  // WSI rejection (including an out-of-date surface) still enqueues the
-  // waits. A present that failed to enqueue must leave semaphores intact.
-  if (r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_DEVICE_LOST)
-    return r;
+  if (!present_enqueued(r)) return r;
   for (int g = 1; g < d->n; ++g) {
     auto lock = d->lock_queue(g, queues[g]);
-    VkResult rg = d->fn[g].vkQueueSubmit(queues[g], 1, &waits[g], VK_NULL_HANDLE);
+    VkResult rg = submit_present_sync(waits[g], nf, fences[g], [&](const VkSubmitInfo* batch, VkFence fence) {
+      return d->fn[g].vkQueueSubmit(queues[g], batch ? 1u : 0u, batch, fence);
+    });
     if (rg != VK_SUCCESS) {
-      vlog("present semaphore wait failed on GPU%d: %d", g, rg);
+      vlog("present synchronization failed on GPU%d: %d", g, rg);
       return VK_ERROR_DEVICE_LOST;
     }
   }

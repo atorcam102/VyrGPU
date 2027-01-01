@@ -67,7 +67,7 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
   - Tested with the RTX 2060 (32 / 32 readbacks bit-identical to the RTX 5070 Ti) and, cross-vendor, with the AMD integrated GPU.
 - 🟡 Vulkan stage 2 corrections pending verification with `python tests/run_vk_sync.py` on two GPUs.
   These cover mirrored waits, queue matching, partial flush and invalidation, resource creation and templates.
-  Recheck swapchain enumeration, acquisition, presentation and resize separately in a windowed application.
+  Recheck swapchain enumeration, acquisition, present fences, image release and resize in a windowed application.
 - ⏳ Vulkan stage 3: AFR with cross-GPU present, data replay as in D3D12
 - ⏳ Vulkan: intersect extension property structs (two booleans differ today)
 - ⏳ Vulkan: dirty-range tracking for coherent mapped memory (today copied whole before every submission)

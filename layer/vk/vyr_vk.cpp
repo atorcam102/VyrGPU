@@ -130,6 +130,20 @@ bool mirror_mode() {
   return m != 0;
 }
 
+bool hidden_in_broadcast(const char* name) {
+  static const char* const additional[] = {
+      "VK_KHR_buffer_device_address", "VK_EXT_buffer_device_address", "VK_KHR_ray_query", "VK_NV_ray_tracing",
+      "VK_KHR_ray_tracing_position_fetch", "VK_NV_ray_tracing_motion_blur", "VK_NV_displacement_micromap",
+      "VK_KHR_external_memory_win32", "VK_KHR_external_semaphore_win32", "VK_KHR_external_fence_win32",
+      "VK_NV_external_memory_win32", "VK_KHR_win32_keyed_mutex", "VK_NV_win32_keyed_mutex", "VK_NVX_binary_import",
+      "VK_NVX_image_view_handle", "VK_EXT_shader_object"};
+  for (auto* h : vyrvk::kHiddenExtensions)
+    if (strcmp(h, name) == 0) return true;
+  for (auto* h : additional)
+    if (strcmp(h, name) == 0) return true;
+  return false;
+}
+
 bool is_virtual(VkPhysicalDevice pd) {
   auto& s = st();
   std::lock_guard lk(s.mu);
@@ -495,21 +509,8 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkEnumerateDeviceExtensionProperties(VkPhysic
     common.swap(keep);
   }
   if (mirror_mode()) {
-    static const char* const kAlsoHidden[] = {
-        "VK_KHR_buffer_device_address", "VK_EXT_buffer_device_address", "VK_KHR_ray_query", "VK_NV_ray_tracing",
-        "VK_KHR_ray_tracing_position_fetch", "VK_NV_ray_tracing_motion_blur", "VK_NV_displacement_micromap",
-        "VK_KHR_external_memory_win32", "VK_KHR_external_semaphore_win32", "VK_KHR_external_fence_win32",
-        "VK_NV_external_memory_win32", "VK_KHR_win32_keyed_mutex", "VK_NV_win32_keyed_mutex", "VK_NVX_binary_import",
-        "VK_NVX_image_view_handle", "VK_EXT_shader_object"};
-    auto hidden = [](const char* n) {
-      for (auto* h : vyrvk::kHiddenExtensions)
-        if (strcmp(h, n) == 0) return true;
-      for (auto* h : kAlsoHidden)
-        if (strcmp(h, n) == 0) return true;
-      return false;
-    };
     common.erase(std::remove_if(common.begin(), common.end(),
-                                [&](const VkExtensionProperties& e) { return hidden(e.extensionName); }),
+                                [](const VkExtensionProperties& e) { return hidden_in_broadcast(e.extensionName); }),
                  common.end());
   }
   return fill_out(common, count, out);
@@ -517,6 +518,15 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkEnumerateDeviceExtensionProperties(VkPhysic
 
 VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkCreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo* ci,
                                                   const VkAllocationCallbacks* alloc, VkDevice* dev) try {
+  if (mirror_mode() && is_virtual(pd)) {
+    for (uint32_t i = 0; i < ci->enabledExtensionCount; ++i) {
+      if (hidden_in_broadcast(ci->ppEnabledExtensionNames[i])) {
+        vlog("cannot mirror device extension %s", ci->ppEnabledExtensionNames[i]);
+        *dev = VK_NULL_HANDLE;
+        return VK_ERROR_EXTENSION_NOT_PRESENT;
+      }
+    }
+  }
   auto create = real<PFN_vkCreateDevice>("vkCreateDevice");
   VkResult r = create(pd, ci, alloc, dev);
   if (r != VK_SUCCESS || !is_virtual(pd)) return r;

@@ -9,6 +9,34 @@
 
 namespace vyrvk {
 
+inline const VkSwapchainPresentFenceInfoKHR* present_fences(const VkPresentInfoKHR& info) {
+  for (auto* p = static_cast<const VkBaseInStructure*>(info.pNext); p; p = p->pNext)
+    if (p->sType == VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_KHR)
+      return reinterpret_cast<const VkSwapchainPresentFenceInfoKHR*>(p);  // also the EXT alias
+  return nullptr;
+}
+
+inline bool present_enqueued(VkResult r) {
+  // WSI can reject an image after the queue operations have been accepted.
+  return r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR || r == VK_ERROR_OUT_OF_DATE_KHR ||
+         r == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT || r == VK_ERROR_SURFACE_LOST_KHR ||
+         r == VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT;
+}
+
+// Each binary semaphore can be waited on once. The first non-null fence
+// covers that wait, then later fences follow it on the same queue.
+template <class Submit>
+VkResult submit_present_sync(const VkSubmitInfo& waits, uint32_t count, const VkFence* fences, Submit submit) {
+  const VkSubmitInfo* batch = waits.waitSemaphoreCount ? &waits : nullptr;
+  for (uint32_t i = 0; i < count; ++i) {
+    if (!fences[i]) continue;
+    VkResult r = submit(batch, fences[i]);
+    if (r != VK_SUCCESS) return r;
+    batch = nullptr;
+  }
+  return batch ? submit(batch, VK_NULL_HANDLE) : VK_SUCCESS;
+}
+
 struct WaitBudget {
   uint64_t timeout;
   std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
