@@ -12,8 +12,16 @@
 #include "core/topology.h"
 
 #include <functional>
+#include <stdexcept>
 
 namespace vyr {
+
+// Only a page allocation that returns E_OUTOFMEMORY is a capacity signal.
+// Device removal, host errors and invalid requests must still abort a probe.
+struct PageOutOfMemory : std::runtime_error {
+  PageOutOfMemory(size_t gpu, const std::string& message) : std::runtime_error(message), gpu(gpu) {}
+  size_t gpu;
+};
 
 enum class Placement {
   FillInOrder,   // fill GPU0 up to its limit, then GPU1, ... (primary first)

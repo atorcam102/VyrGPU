@@ -83,8 +83,12 @@ uint64_t LogicalSpace::allocate(uint64_t size, Placement policy, const std::vect
     HRESULT hr = S_OK;
     p.res = gpus_[target]->create_buffer(sz, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                                          D3D12_RESOURCE_STATE_COMMON, &hr);
-    if (FAILED(hr)) fail("LogicalSpace::allocate: CreateCommittedResource failed on gpu" + std::to_string(target) +
-                         " (" + hr_to_string(hr) + ") after " + fmt_bytes(next_used[target]));
+    if (FAILED(hr)) {
+      const auto message = "LogicalSpace::allocate: CreateCommittedResource failed on gpu" + std::to_string(target) +
+                           " (" + hr_to_string(hr) + ") after " + fmt_bytes(next_used[target]);
+      if (hr == E_OUTOFMEMORY) throw PageOutOfMemory(target, message);
+      fail(message);
+    }
     wchar_t name[64];
     swprintf_s(name, L"vyr.page[%zu]", pages_.size() + pending.size());
     VYR_CHECK(p.res->SetName(name));

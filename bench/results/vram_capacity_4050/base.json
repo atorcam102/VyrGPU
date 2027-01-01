@@ -1,0 +1,70 @@
+{
+  "physical_aggregate_bytes": 6210715648,
+  "gpus": [
+    {
+      "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+      "dedicated_vram_bytes": 6210715648,
+      "local_budget_bytes": 5405409280,
+      "local_usage_idle_bytes": 15966208
+    }
+  ],
+  "system_ram_available_bytes": 39643332608,
+  "policy": "fill",
+  "runs": [
+    {
+      "target": "max",
+      "target_bytes": 5100273664,
+      "attempt": 0,
+      "placement_limits_bytes": [
+        5100273664
+      ],
+      "status": "pass",
+      "timings": "MEASURED",
+      "residency_method": "ESTIMATED from steady page bandwidth and the PCIe link rate",
+      "logical_base": 0,
+      "memory": {
+        "physical_aggregate_bytes": 6210715648,
+        "virtual_accessible_bytes": 5100273664,
+        "allocated_bytes": 5100273664,
+        "resident_vram_bytes": 5100273664,
+        "replicated_bytes": 0,
+        "paged_to_ram_bytes": 0,
+        "resident_exceeds_primary_physical_vram": false,
+        "process_commit_delta_bytes": 5112504320,
+        "process_working_set_delta_bytes": 3256320,
+        "system_available_ram_delta_bytes": -3330048,
+        "exceeds_primary_physical_vram": false
+      },
+      "per_gpu": [
+        {
+          "gpu": 0,
+          "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+          "pages": 19,
+          "allocated_bytes": 5100273664,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 5100339200,
+          "nonlocal_usage_delta_bytes": 2490368,
+          "local_usage_bytes": 5116305408,
+          "local_budget_bytes": 5405409280,
+          "first_pass_page_read_GBps_min": 152.587,
+          "page_read_GBps_min": 163.514,
+          "page_read_GBps_avg": 164.195,
+          "page_read_GBps_max": 164.457,
+          "pcie_link_GBps": 15.7538,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        }
+      ],
+      "gpu_verify_errors": 0,
+      "gpu_verify_words": 2550136832,
+      "gpu_incomplete_page_passes": 0,
+      "gpu_checksum_mismatches": 0,
+      "host_spot_check_errors": 0,
+      "host_spot_check_bytes": 19922944,
+      "time_alloc_s": 0.236324,
+      "time_fill_verify_s": 0.0690078,
+      "time_verify2_s": 0.0334473,
+      "time_spot_s": 0.0453394
+    }
+  ]
+}

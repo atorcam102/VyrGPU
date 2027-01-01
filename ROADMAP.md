@@ -20,8 +20,9 @@ Status legend: ✅ done and verified · 🟡 partial / prototype · ⏳ queued �
 
 ## Phase 2 – Real VRAM aggregation ✅
 - ✅ Logical address space over pages on any GPU (fill / proportional / interleave)
-- ✅ 12/16/17/18 GiB and auto-calibrated maximum 18.5 GiB fully resident and verified
-- ✅ Residency proof by on-GPU bandwidth; overcommit classification (20 GiB → 19.25 resident + 0.75 RAM)
+- ✅ Historical RTX 5070 Ti + RTX 2060 results: 18.5 GiB MEASURED and checked, residency ESTIMATED by bandwidth
+- 🟡 Per-GPU search in 16 MiB increments with repeat confirmation. Tested on one RTX 4050 Laptop GPU.
+- ⏳ Repeat both budget and physical probes on the RTX 5070 Ti + RTX 2060. Preserve the historical reports.
 - 🟡 Replication API exists (`LogicalSpace::replicate`), not yet benchmarked
 - ⏳ Run `logical_space_checks` on two GPUs, including partial vectors and guard words, then revalidate
   `vyr_vram` with a partial final page. Check word counts and checksums from both passes.

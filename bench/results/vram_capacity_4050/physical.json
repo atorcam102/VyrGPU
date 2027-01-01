@@ -1,0 +1,279 @@
+{
+  "physical_aggregate_bytes": 6210715648,
+  "gpus": [
+    {
+      "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+      "dedicated_vram_bytes": 6210715648,
+      "local_budget_bytes": 5405409280,
+      "local_usage_idle_bytes": 15966208
+    }
+  ],
+  "system_ram_available_bytes": 39421628416,
+  "reserve_per_gpu_bytes": 268435456,
+  "overcommit_bytes": 0,
+  "probe_physical": true,
+  "capacity_step_bytes": 16777216,
+  "policy": "fill",
+  "runs": [
+    {
+      "target": "max",
+      "target_bytes": 5117050880,
+      "attempt": 0,
+      "local_budget_before_bytes": [
+        5405409280
+      ],
+      "local_usage_before_bytes": [
+        15966208
+      ],
+      "live_ceiling_bytes": [
+        5922357248
+      ],
+      "placement_limits_bytes": [
+        5117050880
+      ],
+      "status": "provisional",
+      "timings": "MEASURED",
+      "residency_method": "ESTIMATED from steady page bandwidth and the PCIe link rate",
+      "logical_base": 0,
+      "memory": {
+        "physical_aggregate_bytes": 6210715648,
+        "virtual_accessible_bytes": 5117050880,
+        "allocated_bytes": 5117050880,
+        "resident_vram_bytes": 5117050880,
+        "replicated_bytes": 0,
+        "paged_to_ram_bytes": 0,
+        "resident_exceeds_primary_physical_vram": false,
+        "process_commit_delta_bytes": 5130334208,
+        "process_working_set_delta_bytes": 3284992,
+        "system_available_ram_delta_bytes": -40632320,
+        "exceeds_primary_physical_vram": false
+      },
+      "per_gpu": [
+        {
+          "gpu": 0,
+          "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+          "pages": 20,
+          "allocated_bytes": 5117050880,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 5117116416,
+          "nonlocal_usage_delta_bytes": 2490368,
+          "local_usage_bytes": 5133082624,
+          "local_budget_bytes": 5405409280,
+          "first_pass_page_read_GBps_min": 152.498,
+          "page_read_GBps_min": 163.782,
+          "page_read_GBps_avg": 164.346,
+          "page_read_GBps_max": 165.495,
+          "pcie_link_GBps": 15.7538,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        }
+      ],
+      "gpu_verify_errors": 0,
+      "gpu_verify_words": 2558525440,
+      "gpu_incomplete_page_passes": 0,
+      "gpu_checksum_mismatches": 0,
+      "host_spot_check_errors": 0,
+      "host_spot_check_bytes": 20971520,
+      "time_alloc_s": 0.207563,
+      "time_fill_verify_s": 0.069343,
+      "time_verify2_s": 0.0355228,
+      "time_spot_s": 0.0431736,
+      "confirmed_max": false
+    },
+    {
+      "target": "max",
+      "target_bytes": 5385486336,
+      "attempt": 1,
+      "local_budget_before_bytes": [
+        5405409280
+      ],
+      "local_usage_before_bytes": [
+        16031744
+      ],
+      "live_ceiling_bytes": [
+        5922357248
+      ],
+      "placement_limits_bytes": [
+        5385486336
+      ],
+      "status": "provisional",
+      "timings": "MEASURED",
+      "residency_method": "ESTIMATED from steady page bandwidth and the PCIe link rate",
+      "logical_base": 0,
+      "memory": {
+        "physical_aggregate_bytes": 6210715648,
+        "virtual_accessible_bytes": 5385486336,
+        "allocated_bytes": 5385486336,
+        "resident_vram_bytes": 5385486336,
+        "replicated_bytes": 0,
+        "paged_to_ram_bytes": 0,
+        "resident_exceeds_primary_physical_vram": false,
+        "process_commit_delta_bytes": 5379280896,
+        "process_working_set_delta_bytes": 81920,
+        "system_available_ram_delta_bytes": 11374592,
+        "exceeds_primary_physical_vram": false
+      },
+      "per_gpu": [
+        {
+          "gpu": 0,
+          "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+          "pages": 21,
+          "allocated_bytes": 5385486336,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 5385486336,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 5401518080,
+          "local_budget_bytes": 5405409280,
+          "first_pass_page_read_GBps_min": 174.763,
+          "page_read_GBps_min": 187.367,
+          "page_read_GBps_avg": 188.155,
+          "page_read_GBps_max": 188.457,
+          "pcie_link_GBps": 15.7538,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        }
+      ],
+      "gpu_verify_errors": 0,
+      "gpu_verify_words": 2692743168,
+      "gpu_incomplete_page_passes": 0,
+      "gpu_checksum_mismatches": 0,
+      "host_spot_check_errors": 0,
+      "host_spot_check_bytes": 22020096,
+      "time_alloc_s": 0.169343,
+      "time_fill_verify_s": 0.0597644,
+      "time_verify2_s": 0.0303009,
+      "time_spot_s": 0.040907,
+      "confirmed_max": false
+    },
+    {
+      "target": "max",
+      "target_bytes": 5922357248,
+      "attempt": 2,
+      "local_budget_before_bytes": [
+        5405409280
+      ],
+      "local_usage_before_bytes": [
+        16031744
+      ],
+      "live_ceiling_bytes": [
+        5922357248
+      ],
+      "placement_limits_bytes": [
+        5922357248
+      ],
+      "status": "provisional",
+      "timings": "MEASURED",
+      "residency_method": "ESTIMATED from steady page bandwidth and the PCIe link rate",
+      "logical_base": 0,
+      "memory": {
+        "physical_aggregate_bytes": 6210715648,
+        "virtual_accessible_bytes": 5922357248,
+        "allocated_bytes": 5922357248,
+        "resident_vram_bytes": 5922357248,
+        "replicated_bytes": 0,
+        "paged_to_ram_bytes": 0,
+        "resident_exceeds_primary_physical_vram": false,
+        "process_commit_delta_bytes": 5917204480,
+        "process_working_set_delta_bytes": 69632,
+        "system_available_ram_delta_bytes": -66486272,
+        "exceeds_primary_physical_vram": false
+      },
+      "per_gpu": [
+        {
+          "gpu": 0,
+          "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+          "pages": 23,
+          "allocated_bytes": 5922357248,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 5922357248,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 5938388992,
+          "local_budget_bytes": 5405409280,
+          "first_pass_page_read_GBps_min": 174.763,
+          "page_read_GBps_min": 187.129,
+          "page_read_GBps_avg": 188.09,
+          "page_read_GBps_max": 188.457,
+          "pcie_link_GBps": 15.7538,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        }
+      ],
+      "gpu_verify_errors": 0,
+      "gpu_verify_words": 2961178624,
+      "gpu_incomplete_page_passes": 0,
+      "gpu_checksum_mismatches": 0,
+      "host_spot_check_errors": 0,
+      "host_spot_check_bytes": 24117248,
+      "time_alloc_s": 0.189334,
+      "time_fill_verify_s": 0.0657634,
+      "time_verify2_s": 0.0336555,
+      "time_spot_s": 0.0530642,
+      "confirmed_max": false
+    },
+    {
+      "target": "max",
+      "target_bytes": 5922357248,
+      "attempt": 3,
+      "local_budget_before_bytes": [
+        5405409280
+      ],
+      "local_usage_before_bytes": [
+        16031744
+      ],
+      "live_ceiling_bytes": [
+        5922357248
+      ],
+      "placement_limits_bytes": [
+        5922357248
+      ],
+      "status": "pass",
+      "timings": "MEASURED",
+      "residency_method": "ESTIMATED from steady page bandwidth and the PCIe link rate",
+      "logical_base": 0,
+      "memory": {
+        "physical_aggregate_bytes": 6210715648,
+        "virtual_accessible_bytes": 5922357248,
+        "allocated_bytes": 5922357248,
+        "resident_vram_bytes": 5922357248,
+        "replicated_bytes": 0,
+        "paged_to_ram_bytes": 0,
+        "resident_exceeds_primary_physical_vram": false,
+        "process_commit_delta_bytes": 5917204480,
+        "process_working_set_delta_bytes": 65536,
+        "system_available_ram_delta_bytes": -65708032,
+        "exceeds_primary_physical_vram": false
+      },
+      "per_gpu": [
+        {
+          "gpu": 0,
+          "name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+          "pages": 23,
+          "allocated_bytes": 5922357248,
+          "replicated_bytes": 0,
+          "local_usage_delta_bytes": 5922357248,
+          "nonlocal_usage_delta_bytes": 0,
+          "local_usage_bytes": 5938388992,
+          "local_budget_bytes": 5405409280,
+          "first_pass_page_read_GBps_min": 174.646,
+          "page_read_GBps_min": 187.388,
+          "page_read_GBps_avg": 188.077,
+          "page_read_GBps_max": 188.322,
+          "pcie_link_GBps": 15.7538,
+          "all_pages_vram_resident": true,
+          "demoted_bytes_detected_by_bandwidth": 0
+        }
+      ],
+      "gpu_verify_errors": 0,
+      "gpu_verify_words": 2961178624,
+      "gpu_incomplete_page_passes": 0,
+      "gpu_checksum_mismatches": 0,
+      "host_spot_check_errors": 0,
+      "host_spot_check_bytes": 24117248,
+      "time_alloc_s": 0.197524,
+      "time_fill_verify_s": 0.0658939,
+      "time_verify2_s": 0.0336947,
+      "time_spot_s": 0.0545093,
+      "confirmed_max": true
+    }
+  ]
+}
