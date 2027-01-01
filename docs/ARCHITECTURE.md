@@ -64,12 +64,27 @@ The estimated PCIe fallback applies only when the default profile is absent.
 The guarded schedule keeps the worker with the lowest estimated chunk cost
 eligible until the queue is empty. The tool checks the submitted chunk and
 item totals on every repetition and reports verification failures on exit.
+The timing array preserves repetition order. `median_repetition` is the
+one-based index of the selected sample, using the upper median for even
+counts and stable ordering for ties. Per-GPU work, predicted cost and DAG
+transfer time come from that same repetition. A failure in any repetition
+still fails the run. `--only dag_full` and `--only dag_halo` select the two
+dependency cases separately. `--only dag_stencil` continues to select both.
+The DAG copies the neighbor prefix and local suffix into disjoint regions.
+Local inputs transition between copy source and UAV uses within the list.
 
 `vyr_model --dir <folder> --out <file>` requires both GPU directions.
 It models GPU0 and GPU1. Its optional compute and rendering reports must
 describe those two devices. When present, a failed or incomplete report
 stops the projection. Earlier reports can lack the aggregate success flag,
 so the model also checks individual runs, image hashes and work coverage.
+It recomputes speedups from the reported wall times, checks the median
+and transfer rates against their sources, and rejects captures made with
+`--queue-checks` because those runs include synchronous verification.
+Legacy reports can omit the repetition index and individual DAG timings.
+The model and compute tools reject output paths that alias input reports.
+JSON saves use a temporary file in the output directory and replace the
+destination only after the stream closes successfully.
 Only runs that actually distribute work across the pair count toward the
 best two-GPU result. AFR discounts the first frame assigned to GPU0.
 Frame transfer times and projected speed-ups are always ESTIMATED.

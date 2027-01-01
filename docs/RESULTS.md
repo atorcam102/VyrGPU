@@ -480,7 +480,11 @@ Two layer fixes came out of this test:
 reader, final-buffer checks and guarded queue fix. The diagnostic ramp-up
 now includes the first cold transfer and time between submissions. No
 measurements have been replaced. After a clean build, run the offline
-checks on temporary copies of the checked-in reports.
+checks on temporary copies of the checked-in reports. The checks include
+inconsistent medians, stale link rates, invalid chunk totals and output
+paths that could overwrite an input. Previously recorded GPU shares and
+DAG transfer times could refer to the final repetition even when another
+repetition supplied the median. New reports pair these values explicitly.
 
 ```powershell
 py -3 tests/run_model_checks.py

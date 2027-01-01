@@ -88,6 +88,15 @@ def check(work):
     run("--uplink-cap", "2oops", reject="--uplink-cap")
     run("--uplink-cap", "-1", reject="--uplink-cap")
     run("--out", str(work / "absent" / "out.json"), reject="Cannot write")
+    run("--out", str(work / TOPOLOGY), reject="overwrite input report")
+    run("--out", str(work / COMPUTE), reject="overwrite input report")
+    require(path.read_bytes() == original and not (work / COMPUTE).exists(), "Overwrote an input path")
+    # Writing over a directory fails at publication, after staging the JSON.
+    occupied = work / "existing_directory"
+    occupied.mkdir()
+    before = set(work.iterdir())
+    run("--out", str(occupied), reject="Cannot write")
+    require(set(work.iterdir()) == before, "Failed write left a staged report")
 
     for name in (AFR, LIGHT, COMPUTE):
         shutil.copyfile(REPORTS / name, work / name)
@@ -99,10 +108,21 @@ def check(work):
     invalid(AFR, lambda d: d["runs"][0].update(exit_code=1), "layer run")
     invalid(AFR, lambda d: d["runs"][0].update(image_hash=None), "layer run")
     invalid(AFR, lambda d: d.update(all_images_match_native=False), "layer checks")
+    invalid(AFR, lambda d: d["config"].update(app_args="--modern --queue-checks"), "synchronous captures")
+    invalid(AFR, lambda d: d["runs"][1]["vyrgpu_stats"].update(frames=1), "layer mode or frame count")
+    invalid(AFR, lambda d: d["runs"][1].update(capture_frame=0), "capture frame")
     invalid(LIGHT, lambda d: d["runs"][0].update(ms_per_frame=0), "ms_per_frame")
     invalid(COMPUTE, lambda d: d["workloads"][0]["runs"][0].update(verified=False), "Unverified compute")
     invalid(COMPUTE, lambda d: d["workloads"][0].update(items=1), "Incomplete compute coverage")
     invalid(COMPUTE, lambda d: d["workloads"][0].update(chunk_items=-1), "chunk_items")
+    invalid(COMPUTE, lambda d: d["workloads"][0]["cost_model"][1].update(h2d_GBps=1), "link rates")
+    invalid(COMPUTE, lambda d: d["workloads"][0]["runs"][0].update(wall_ms_median=1), "compute median")
+    invalid(COMPUTE, lambda d: d["workloads"][0]["runs"][0].update(median_repetition=0), "compute median")
+    invalid(COMPUTE, lambda d: d["workloads"][0]["runs"][2].update(speedup_vs_single0=99), "compute speedup")
+    invalid(COMPUTE, lambda d: d["workloads"][0]["runs"][0]["per_gpu"][0].update(chunks=0), "compute chunk")
+    invalid(COMPUTE, lambda d: d["workloads"][0]["runs"][1].update(strategy="single0"), "duplicate compute")
+    invalid(COMPUTE, lambda d: d["dag"][0]["runs"][1].update(crossings=1), "DAG coverage")
+    invalid(COMPUTE, lambda d: d["dag"][0]["runs"][1].update(transfer_phase_ms=1e6), "DAG transfer")
     for broken in (b'{"runs":[', b'{"a":1}{}', b'"\\u0', b'"bad\\', b'{"a":0,"a":1}', b'{"a":NaN}',
                    b'{"n":01}', b'{"n":1e}', b'{"n":1e500}', b'{"a":"\\ud800"}'):
         (work / AFR).write_bytes(broken)

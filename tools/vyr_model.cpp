@@ -48,11 +48,52 @@ double positive(const Json& j, const std::string& key) {
   return v;
 }
 
+bool same_measurement(double recorded, double expected) {
+  // Older reports rounded both durations and their ratio independently
+  // to six significant digits.
+  return std::isfinite(expected) && expected > 0 && std::abs(recorded / expected - 1) <= 2e-5;
+}
+
+double baseline_ms(const Json& workload, bool dag) {
+  std::set<std::string> strategies;
+  double baseline = 0;
+  for (const auto& run : workload["runs"].items()) {
+    const auto& name = run["strategy"].str();
+    if (name.empty() || !strategies.insert(name).second) fail("Missing or duplicate compute strategy");
+    if (!run["verified"].boolean()) fail(dag ? "Unverified DAG result" : "Unverified compute result");
+    const double wall = positive(run, "wall_ms_median");
+    if (name == "single0") baseline = wall;
+    // Historical DAG reports have a median but no individual times.
+    if (dag && !run.has("wall_ms_all") && !run.has("median_repetition")) continue;
+    std::vector<std::pair<double, size_t>> times;
+    for (const auto& t : run["wall_ms_all"].items()) {
+      if (!std::isfinite(t.num()) || t.num() <= 0) fail("Invalid compute sample duration");
+      times.emplace_back(t.num(), times.size() + 1);
+    }
+    if (times.empty()) fail("Missing compute samples");
+    std::sort(times.begin(), times.end());
+    const auto [median, repetition] = times[times.size() / 2];
+    if (wall != median || (run.has("median_repetition") && run.count("median_repetition") != repetition))
+      fail("Inconsistent compute median");
+  }
+  if (!baseline) fail("Missing verified GPU0 baseline");
+  for (const auto& run : workload["runs"].items()) {
+    const double ratio = baseline / positive(run, "wall_ms_median");
+    if (!same_measurement(positive(run, "speedup_vs_single0"), ratio)) fail("Inconsistent compute speedup");
+  }
+  return baseline;
+}
+
 void check_layer(const Json& report, const Json& gpus, const std::string& filename) {
   if (report.is_null()) return;
   if (!report["all_images_match_native"].boolean() ||
       (report.has("all_runs_succeeded") && !report["all_runs_succeeded"].boolean()))
     fail("Failed layer checks in " + filename);
+  const auto& config = report["config"];
+  if (config["app_args"].str().find("--queue-checks") != std::string::npos)
+    fail("Queue checks include synchronous captures and cannot supply performance timings");
+  const auto frames = config.count("frames");
+  if (!frames || config.count("capture_frame") >= frames) fail("Invalid capture frame in " + filename);
   std::set<std::string> names;
   std::string hash;
   for (const auto& r : report["runs"].items()) {
@@ -63,8 +104,15 @@ void check_layer(const Json& report, const Json& gpus, const std::string& filena
       fail("Invalid or inconsistent layer run in " + filename);
     hash = image;
     positive(r, "ms_per_frame");
+    if (r.has("capture_frame") && r.count("capture_frame") != config.count("capture_frame"))
+      fail("Inconsistent capture frame in " + filename);
     if (name == "native") continue;
-    const auto& devices = r["vyrgpu_stats"]["gpus"];
+    const auto& stats = r["vyrgpu_stats"];
+    const auto& devices = stats["gpus"];
+    if (stats.count("frames") != frames || stats["mode"].str() != r["env"]["VYR_MODE"].str() ||
+        (name == "vyr_primary" && stats["mode"].str() != "primary") ||
+        (name.starts_with("vyr_afr_") && stats["mode"].str() != "afr"))
+      fail("Inconsistent layer mode or frame count in " + filename);
     if (devices.items().size() != 2 || devices[0]["name"].str() != gpus[0]["name"].str() ||
         devices[1]["name"].str() != gpus[1]["name"].str())
       fail("Layer GPU order does not match topology in " + filename);
@@ -105,6 +153,8 @@ int main(int argc, char** argv) {
     }
     if (dir.back() != '/' && dir.back() != '\\') dir += '/';
     if (output.empty()) output = dir + "pcie_model.json";
+    for (const char* name : {"topology.json", "compute_aggregation.json", "layer_afr.json", "layer_overhead.json"})
+      require_separate_output(output, dir + name);
     const Json topo_j = Json::load(dir + "topology.json");
     TopologyProfile topo = TopologyProfile::from_json(topo_j);
     if (topo.gpus.size() < 2) fail("The PCIe model requires measurements for GPU0 and GPU1");
@@ -197,15 +247,28 @@ int main(int argc, char** argv) {
     if (!comp.is_null()) {
       if (comp["workloads"].items().empty() && comp["dag"].items().empty()) fail("Empty compute report");
       if (comp.has("all_verified") && !comp["all_verified"].boolean()) fail("Failed compute verification");
+      if (comp.has("timings") && comp["timings"].str() != "MEASURED") fail("Expected measured compute timings");
+      if (comp.has("link_source") && comp["link_source"].str() != "MEASURED by vyr_probe")
+        fail("Compute report needs a measured topology");
       if (comp.has("gpu_names")) {
         const auto& names = comp["gpu_names"];
         if (names.items().size() != 2 || names[0].str() != topo_j["gpus"][0]["name"].str() ||
             names[1].str() != g1["name"].str())
           fail("Compute GPU order does not match topology");
       }
-      for (const auto& dag : comp["dag"].items())
-        for (const auto& run : dag["runs"].items())
-          if (!run["verified"].boolean()) fail("Unverified DAG result in compute report");
+      for (const auto& dag : comp["dag"].items()) {
+        baseline_ms(dag, true);
+        const auto count = dag.count("chunks");
+        for (const auto& run : dag["runs"].items()) {
+          const auto first = run.count("chunks_gpu0"), second = run.count("chunks_gpu1");
+          const auto crossings = run.count("crossings");
+          if (!count || first + second != count || crossings > 2 * std::min(first, second) || crossings % 2 ||
+              ((first && second) && !crossings) || (run["strategy"].str() == "single0" && second))
+            fail("Inconsistent DAG coverage");
+          if (run.nonnegative("transfer_phase_ms") > positive(run, "wall_ms_median"))
+            fail("Invalid DAG transfer duration");
+        }
+      }
     }
     if (!comp["workloads"].items().empty()) {
       std::printf("\nCompute workloads: ESTIMATED bandwidth-aware speed-up vs GPU0 alone\n");
@@ -213,11 +276,13 @@ int main(int argc, char** argv) {
       for (auto& L : links) std::printf(" %14s", L.name.substr(0, 12).c_str());
       std::printf("   MEASURED(x%u)\n", lanes);
       Json cw = Json::array();
+      std::set<std::string> workloads;
       for (auto& w : comp["workloads"].items()) {
         WorkProfile prof{w.count("items"), w.nonnegative("in_bytes_per_item"), w.nonnegative("out_bytes_per_item"),
                          w.count("chunk_items")};
         if (!prof.items || !prof.chunk_items || w["name"].str().empty() || w["cost_model"].items().size() != 2)
           fail("The compute model requires a named workload and cost data for exactly two GPUs");
+        if (!workloads.insert(w["name"].str()).second) fail("Duplicate compute workload");
         std::vector<DeviceCost> base(2);
         for (int g = 0; g < 2; ++g) {
           const auto& cost = w["cost_model"][size_t(g)];
@@ -225,32 +290,40 @@ int main(int argc, char** argv) {
           base[g].rate = positive(cost, "kernel_items_per_s");
           base[g].h2d = topo.gpus[g].h2d;
           base[g].d2h = topo.gpus[g].d2h;
+          if (!same_measurement(positive(cost, "h2d_GBps"), base[g].h2d.bandwidth / 1e9) ||
+              !same_measurement(positive(cost, "d2h_GBps"), base[g].d2h.bandwidth / 1e9))
+            fail("Compute link rates do not match topology");
           base[g].duplex = topo.gpus[g].duplex_factor;
           base[g].fixed_s = 0.3e-3;
         }
         double measured_best = 0;
-        bool baseline = false;
+        const double baseline = baseline_ms(w, false);
+        const uint64_t expected_chunks = 1 + (prof.items - 1) / prof.chunk_items;
         for (const auto& r : w["runs"].items()) {
-          if (!r["verified"].boolean() || r["per_gpu"].items().size() != 2) fail("Unverified compute result");
-          const double speedup = positive(r, "speedup_vs_single0");
-          uint64_t total = 0;
+          if (r["per_gpu"].items().size() != 2) fail("Incomplete compute coverage");
+          const double speedup = baseline / positive(r, "wall_ms_median");
+          uint64_t total = 0, submitted = 0;
           int active = 0;
           for (size_t g = 0; g < 2; ++g) {
             const auto& gpu = r["per_gpu"][g];
             if (gpu.count("gpu") != g) fail("Unexpected compute GPU index");
             const auto items = gpu.count("items");
             const auto count = gpu.count("chunks");
-            if ((!items) != (!count)) fail("Inconsistent compute chunk count");
+            if (count != (items ? 1 + (items - 1) / prof.chunk_items : 0)) fail("Inconsistent compute chunk count");
+            if (items % prof.chunk_items && items % prof.chunk_items != prof.items % prof.chunk_items)
+              fail("Invalid compute chunk tail");
             total += items;
+            submitted += count;
             active += items > 0;
             host += gpu.nonnegative("host_record_submit_ms");
             chunks += double(count);
           }
-          if (total != prof.items) fail("Incomplete compute coverage");
-          if (r["strategy"].str() == "single0") baseline = r["per_gpu"][0].count("items") == prof.items;
+          if (total != prof.items || submitted != expected_chunks) fail("Incomplete compute coverage");
+          if ((r["strategy"].str() == "single0" && r["per_gpu"][0].count("items") != prof.items) ||
+              (r["strategy"].str() == "single1" && r["per_gpu"][1].count("items") != prof.items))
+            fail("Invalid single-GPU compute baseline");
           if (active == 2) measured_best = std::max(measured_best, speedup);
         }
-        if (!baseline) fail("Missing verified GPU0 baseline");
         std::printf("%-18s", w["name"].str().c_str());
         Json jo = Json::object();
         jo["workload"] = w["name"];

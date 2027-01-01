@@ -1,5 +1,6 @@
 #include "core/json.h"
 
+#include <windows.h>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -279,7 +280,34 @@ Json Json::load(const std::string& path) {
   }
 }
 
-bool Json::save(const std::string& path) const {
+void require_separate_output(const std::string& output, const std::string& input) {
+  namespace fs = std::filesystem;
+  const auto dst = fs::weakly_canonical(fs::absolute(output));
+  const auto src = fs::weakly_canonical(fs::absolute(input));
+  if (CompareStringOrdinal(dst.c_str(), -1, src.c_str(), -1, TRUE) == CSTR_EQUAL ||
+      (fs::exists(dst) && fs::exists(src) && fs::equivalent(dst, src)))
+    throw std::runtime_error("Output would overwrite input report " + input);
+}
+
+bool Json::save(const std::string& destination) const {
+  const auto dst = std::filesystem::absolute(destination);
+  // Stage in the destination directory. A short write or a failed close
+  // must leave the previous measurements available to the next reader.
+  struct Temporary {
+    wchar_t name[MAX_PATH]{};
+    ~Temporary() { if (*name) DeleteFileW(name); }
+  } temp;
+  if (!GetTempFileNameW(dst.parent_path().c_str(), L"vyr", 0, temp.name)) {
+    *temp.name = 0;
+    return false;
+  }
+  if (!write_temporary(temp.name)) return false;
+  const bool saved = MoveFileExW(temp.name, dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+  if (saved) *temp.name = 0;
+  return saved;
+}
+
+bool Json::write_temporary(const std::filesystem::path& path) const {
   std::ofstream f(path, std::ios::binary);
   if (!f) return false;
   f << dump(2) << "\n";

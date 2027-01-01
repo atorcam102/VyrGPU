@@ -2,12 +2,16 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace vyr {
+
+// Protect input measurements even when an output uses a path alias.
+void require_separate_output(const std::string& output, const std::string& input);
 
 class Json {
  public:
@@ -54,6 +58,7 @@ class Json {
   bool save(const std::string& path) const;
 
  private:
+  bool write_temporary(const std::filesystem::path& path) const;
   void dump_to(std::string& out, int indent, int depth) const;
   Type type_ = Type::Null;
   bool b_ = false;

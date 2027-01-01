@@ -30,6 +30,7 @@
 #include <exception>
 #include <filesystem>
 #include <mutex>
+#include <numeric>
 #include <random>
 #include <thread>
 
@@ -274,13 +275,29 @@ uint32_t cpu_resident_sum(uint64_t n, uint32_t iters) {
   return s;
 }
 
-struct RunResult {
-  double wall = 0;
-  bool ok = false;
-  std::string detail;
-  std::vector<Worker*> workers;
+struct RunSample {
+  double wall;
   Json per_gpu;
+  std::string detail;
+  double transfer = 0;
 };
+
+const RunSample& record_median(const std::vector<RunSample>& samples, Json& run) {
+  // The upper median is an actual repetition even for an even sample
+  // count. Preserve execution order and keep its work distribution intact.
+  std::vector<size_t> order(samples.size());
+  std::iota(order.begin(), order.end(), size_t{0});
+  std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+    return samples[a].wall < samples[b].wall;
+  });
+  const size_t index = order.at(order.size() / 2);
+  Json times = Json::array();
+  for (const auto& sample : samples) times.push(sample.wall * 1e3);
+  run["wall_ms_all"] = std::move(times);
+  run["median_repetition"] = index + 1;
+  run["wall_ms_median"] = samples[index].wall * 1e3;
+  return samples[index];
+}
 
 }  // namespace
 
@@ -306,6 +323,20 @@ int main(int argc, char** argv) {
         explicit_topology = true;
       } else fail("Unknown argument " + a);
     }
+    std::vector<Workload> wls = {
+        {"resident_hash", Kind::ResidentHash, 64ull << 20, 256, 0, 0},
+        {"host_hash_i64", Kind::HostHash, 32ull << 20, 64, 4, 4},
+        {"host_hash_i1024", Kind::HostHash, 32ull << 20, 1024, 4, 4},
+        {"host_hash_i8192", Kind::HostHash, 8ull << 20, 8192, 4, 4},
+        {"host_axpy", Kind::HostAxpy, 64ull << 20, 0, 8, 4},
+    };
+    std::erase_if(wls, [&](const Workload& w) { return w.name.find(only) == std::string::npos; });
+    const bool stencil = only == "dag_stencil" || only == "stencil";
+    const bool full = stencil || std::string("dag_full").find(only) != std::string::npos;
+    const bool halo = stencil || std::string("dag_halo").find(only) != std::string::npos;
+    if (wls.empty() && !full && !halo) fail("No workloads matched --only");
+    require_separate_output(out, topology);
+
     const double warm_ms = cold ? 0.0 : 400.0;
     bool verified = true;
     auto gpus = enumerate_gpus();
@@ -355,14 +386,6 @@ int main(int argc, char** argv) {
                   have_topo ? "" : " [estimated, run vyr_probe]");
     }
 
-    std::vector<Workload> wls = {
-        {"resident_hash", Kind::ResidentHash, 64ull << 20, 256, 0, 0},
-        {"host_hash_i64", Kind::HostHash, 32ull << 20, 64, 4, 4},
-        {"host_hash_i1024", Kind::HostHash, 32ull << 20, 1024, 4, 4},
-        {"host_hash_i8192", Kind::HostHash, 8ull << 20, 8192, 4, 4},
-        {"host_axpy", Kind::HostAxpy, 64ull << 20, 0, 8, 4},
-    };
-
     Json report = Json::object();
     report["link_source"] = have_topo ? "MEASURED by vyr_probe" : "ESTIMATED at 80% of the PCIe link rate";
     report["model_tag"] = "ESTIMATED";
@@ -370,17 +393,16 @@ int main(int argc, char** argv) {
     Json names = Json::array();
     for (auto* g : gp) names.push(g->name());
     report["gpu_names"] = names;
-    report["mode"] = cold ? "cold (no warm-up: GPUs may start in low power / reduced PCIe link state)"
+    report["mode"] = cold ? "cold (skip per-run warm-up, calibration still uses warm GPUs)"
                           : "warm (400 ms sustained load before each timed run)";
     Json jw = Json::array();
-    uint64_t max_host = 0;
+    uint64_t max_host = 4 * MiB;  // warm_up also runs for DAG-only selections
     for (auto& w : wls) max_host = std::max(max_host, w.n * 4);
     HostSharedBuffer hin(gp, max_host), hout(gp, max_host);
     std::printf("Shared host buffers: 2 x %s imported into %zu devices (OpenExistingHeapFromAddress)\n",
                 fmt_bytes(max_host).c_str(), gp.size());
 
     for (auto& w : wls) {
-      if (!only.empty() && w.name.find(only) == std::string::npos) continue;
       // Adaptive granularity: ~64 chunks so the slowest device can receive a
       // share as small as ~1.5% without a large fill/drain penalty.
       w.chunk = std::clamp<uint64_t>(w.n / 64, 256 * 1024, kChunk);
@@ -452,10 +474,9 @@ int main(int argc, char** argv) {
       double single0_wall = 0;
 
       for (auto& st : strategies) {
-        std::vector<double> walls;
+        std::vector<RunSample> samples;
         bool all_ok = true;
         std::string detail, first_error;
-        Json per_gpu;
         for (int r = 0; r < reps; ++r) {
           if (w.kind == Kind::HostAxpy)
             parallel_for(w.n, [&](uint64_t a, uint64_t b, unsigned) {
@@ -525,7 +546,6 @@ int main(int argc, char** argv) {
           }
           if (submitted != nchunks || processed != w.n) fail("Incomplete compute coverage for " + st.name);
           if (!std::isfinite(wall) || wall <= 0) fail("Invalid compute duration");
-          walls.push_back(wall);
 
           // Verify.
           bool ok = true;
@@ -565,23 +585,25 @@ int main(int argc, char** argv) {
             if (all_ok) first_error = detail;
           }
           all_ok = all_ok && ok;
-          if (r == reps - 1) {
-            per_gpu = Json::array();
-            for (size_t i = 0; i < gp.size(); ++i) {
-              auto& wk = *workers[i];
-              Json o = Json::object();
-              o["gpu"] = int(i);
-              o["chunks"] = wk.chunks;
-              o["items"] = wk.items;
-              o["finish_ms"] = wk.finish_s * 1e3;
-              o["host_record_submit_ms"] = wk.host_s * 1e3;
-              o["host_wait_ms"] = wk.wait_s * 1e3;
-              per_gpu.push(o);
-            }
+          Json per_gpu = Json::array();
+          for (size_t i = 0; i < gp.size(); ++i) {
+            auto& wk = *workers[i];
+            Json o = Json::object();
+            o["gpu"] = int(i);
+            o["chunks"] = wk.chunks;
+            o["items"] = wk.items;
+            o["finish_ms"] = wk.finish_s * 1e3;
+            o["host_record_submit_ms"] = wk.host_s * 1e3;
+            o["host_wait_ms"] = wk.wait_s * 1e3;
+            per_gpu.push(std::move(o));
           }
+          samples.push_back({wall, std::move(per_gpu), std::move(detail)});
         }
-        std::sort(walls.begin(), walls.end());
-        double wall = walls[walls.size() / 2];
+        Json jr = Json::object();
+        jr["strategy"] = st.name;
+        const auto& median = record_median(samples, jr);
+        const double wall = median.wall;
+        const auto& per_gpu = median.per_gpu;
         if (st.name == "single0") single0_wall = wall;
         std::vector<double> eff_shares(gp.size(), 0.0);
         for (size_t i = 0; i < gp.size(); ++i) eff_shares[i] = per_gpu[i]["items"].num() / double(w.n);
@@ -590,17 +612,11 @@ int main(int argc, char** argv) {
                     single0_wall > 0 ? single0_wall / wall : 1.0);
         for (size_t i = 0; i < gp.size(); ++i) std::printf("%s%.2f", i ? " " : "", eff_shares[i]);
         std::printf("]  model %8.2f ms  %s  (%s)\n", predicted * 1e3, all_ok ? "OK" : "FAIL",
-                    (all_ok ? detail : first_error).c_str());
-        Json jr = Json::object();
-        jr["strategy"] = st.name;
-        jr["wall_ms_median"] = wall * 1e3;
-        Json ja = Json::array();
-        for (double x : walls) ja.push(x * 1e3);
-        jr["wall_ms_all"] = ja;
+                    (all_ok ? median.detail : first_error).c_str());
         jr["speedup_vs_single0"] = single0_wall > 0 ? single0_wall / wall : 1.0;
         jr["model_predicted_ms"] = predicted * 1e3;
         jr["verified"] = all_ok;
-        jr["verification"] = all_ok ? detail : first_error;
+        jr["verification"] = all_ok ? median.detail : first_error;
         verified &= all_ok;
         jr["per_gpu"] = per_gpu;
         jruns.push(jr);
@@ -613,7 +629,7 @@ int main(int argc, char** argv) {
     // -----------------------------------------------------------------------
     // Dependency tests: dag_full (B[i] needs all of A[i+1]) and dag_halo
     // (B[i] needs only the first H items of A[i+1], a stencil halo).
-    if (only.empty() || std::string("dag_stencil").find(only) != std::string::npos) {
+    if (full || halo) {
       const uint32_t K = 32, itA = 256, itB = 256;
       const uint64_t C = kChunk;
       std::vector<uint32_t> A(K * C);
@@ -658,6 +674,7 @@ int main(int argc, char** argv) {
       Json jdag = Json::array();
 
       for (uint64_t H : {C, uint64_t(16 * 1024)}) {
+        if (H == C ? !full : !halo) continue;
         const uint32_t ref = cpu_ref(H);
         const std::string dname = H == C ? "dag_full" : "dag_halo";
         std::printf("\n=== %s (K=%u chunks x %llu items, A/B %u iters, B[i] needs %s of A[i+1]) ===\n", dname.c_str(),
@@ -707,11 +724,10 @@ int main(int argc, char** argv) {
         double base_wall = 0;
         const int dreps = std::max(reps, 5);
         for (auto& [pname, own] : plans) {
-          std::vector<double> walls;
+          std::vector<RunSample> samples;
           bool ok = true;
           uint32_t crossings = 0;
           for (uint32_t i = 0; i < K; ++i) crossings += own[i] != own[(i + 1) % K];
-          double t_xfer_last = 0;
           for (int r = 0; r < dreps; ++r) {
             for (auto& wk : workers) wk->reset_stats();
             if (warm_ms > 0) warm_up(workers, hin, warm_ms);
@@ -740,21 +756,31 @@ int main(int argc, char** argv) {
                 }
               });
             jobs.finish();
-            t_xfer_last = now_sec() - tx0;
+            const double transfer = now_sec() - tx0;
             for (size_t g = 0; g < gp.size(); ++g)
               jobs.start([&, g] {
                 CmdContext c(gp[g]->device(), gp[g]->direct());
                 bool any = false;
+                // Every local A can be read both as a neighbor and as the
+                // second UAV of its own hash. Establish one known state
+                // before iterating, including the wrap from K-1 to zero.
+                for (uint32_t i = 0; i < K; ++i) {
+                  if (own[i] != int(g)) continue;
+                  auto src = transition(abuf[g][i].Get(), D3D12_RESOURCE_STATE_COMMON,
+                                        D3D12_RESOURCE_STATE_COPY_SOURCE);
+                  c->ResourceBarrier(1, &src);
+                }
                 for (uint32_t i = 0; i < K; ++i) {
                   if (own[i] != int(g)) continue;
                   any = true;
                   ID3D12Resource* nb = own[(i + 1) % K] == int(g) ? abuf[g][(i + 1) % K].Get() : nbuf[g][i].Get();
-                  // bbuf = A[i]; bbuf[0..H) = neighbour halo; bbuf = hash(bbuf ^ A[i])
-                  c->CopyBufferRegion(bbuf[g].Get(), 0, abuf[g][i].Get(), 0, C * 4);
+                  // Copy each destination byte once. Only the suffix is local.
+                  if (H < C) c->CopyBufferRegion(bbuf[g].Get(), H * 4, abuf[g][i].Get(), H * 4, (C - H) * 4);
                   c->CopyBufferRegion(bbuf[g].Get(), 0, nb, 0, H * 4);
                   D3D12_RESOURCE_BARRIER b[2] = {
                       transition(bbuf[g].Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
-                      uav_barrier()};
+                      transition(abuf[g][i].Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS)};
                   c->ResourceBarrier(2, b);
                   kern[g]->hash_pair(c.list(), bbuf[g]->GetGPUVirtualAddress(), abuf[g][i]->GetGPUVirtualAddress(), C,
                                      itB);
@@ -762,41 +788,43 @@ int main(int argc, char** argv) {
                   c->ResourceBarrier(1, &u);
                   kern[g]->reduce_sum(c.list(), bbuf[g]->GetGPUVirtualAddress(),
                                       workers[g]->counter->GetGPUVirtualAddress(), C);
-                  auto back =
-                      transition(bbuf[g].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
-                  c->ResourceBarrier(1, &back);
+                  D3D12_RESOURCE_BARRIER back[2] = {
+                      transition(bbuf[g].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                 D3D12_RESOURCE_STATE_COPY_DEST),
+                      transition(abuf[g][i].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                 D3D12_RESOURCE_STATE_COPY_SOURCE)};
+                  c->ResourceBarrier(2, back);
                 }
                 if (any) c.submit_and_wait();
               });
             jobs.finish();
             const double wall = now_sec() - t0;
             if (!std::isfinite(wall) || wall <= 0) fail("Invalid DAG duration");
-            walls.push_back(wall);
+            samples.push_back({wall, {}, {}, transfer});
             uint32_t sum = 0;
             for (auto& wk : workers) sum += wk->read_counter();
             ok = ok && sum == ref;
           }
-          std::sort(walls.begin(), walls.end());
-          double wall = walls[walls.size() / 2];
-          if (pname == "single0") base_wall = wall;
           if (pname.rfind("warmup", 0) == 0) {
             if (!ok) fail("DAG warm-up verification failed");
             continue;
           }
-          verified &= ok;
-          uint32_t on1 = 0;
-          for (int o : own) on1 += o == 1;
-          std::printf("  %-24s %9.2f ms  speedup %5.2fx  chunks gpu0/gpu1 %2u/%2u  crossings %2u (xfer %.1f ms)  model %.2f ms  %s\n",
-                      pname.c_str(), wall * 1e3, base_wall / wall, K - on1, on1, crossings, t_xfer_last * 1e3,
-                      model(own) * 1e3, ok ? "OK" : "FAIL");
           Json o = Json::object();
           o["strategy"] = pname;
-          o["wall_ms_median"] = wall * 1e3;
+          const auto& median = record_median(samples, o);
+          const double wall = median.wall;
+          if (pname == "single0") base_wall = wall;
+          verified &= ok;
+          uint32_t on1 = 0;
+          for (int gpu : own) on1 += gpu == 1;
+          std::printf("  %-24s %9.2f ms  speedup %5.2fx  chunks gpu0/gpu1 %2u/%2u  crossings %2u (xfer %.1f ms)  model %.2f ms  %s\n",
+                      pname.c_str(), wall * 1e3, base_wall / wall, K - on1, on1, crossings, median.transfer * 1e3,
+                      model(own) * 1e3, ok ? "OK" : "FAIL");
           o["speedup_vs_single0"] = base_wall / wall;
           o["chunks_gpu0"] = K - on1;
           o["chunks_gpu1"] = on1;
           o["crossings"] = crossings;
-          o["transfer_phase_ms"] = t_xfer_last * 1e3;
+          o["transfer_phase_ms"] = median.transfer * 1e3;
           o["model_ms"] = model(own) * 1e3;
           o["verified"] = ok;
           jdr.push(o);
@@ -809,7 +837,6 @@ int main(int argc, char** argv) {
 
     CreateDirectoryW(L"bench", nullptr);
     CreateDirectoryW(L"bench\\results", nullptr);
-    if (!jw.size() && !report.has("dag")) fail("No workloads matched --only");
     report["all_verified"] = verified;
     if (!report.save(out)) fail("Cannot write " + out);
     std::printf("\nSaved %s\n", out.c_str());
