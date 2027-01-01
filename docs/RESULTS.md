@@ -38,7 +38,7 @@ Every number below is **MEASURED** unless tagged **ESTIMATED**. Raw data is in
 
 ## 2. VRAM aggregation (`vyr_vram` → `vram_aggregation.json`, `vram_overcommit.json`)
 
-**Pending hardware verification.** The measurements below predate the
+**Pending two-GPU verification.** The original desktop measurements predate the
 allocation, transfer and counter fixes. Run `build/bin/logical_space_checks.exe`
 on two idle discrete GPUs to check placement across allocations, transfers,
 timestamp batches and kernels over zero to eight words. The kernel checks
@@ -78,7 +78,7 @@ Memory categories:
 | 17 GiB | 13.75 / 3.25 | 17.00 GiB | 0 | 0 errors | +0.00 GiB |
 | 18 GiB | 13.75 / 4.25 | **18.00 GiB** | 0 | 0 errors | +0.00 GiB |
 | max (auto-calibrated) | 13.75 / 4.75 | **18.50 GiB** | 0 | 0 errors | +0.00 GiB |
-| 19, 20 GiB | — | not reachable fully resident on this machine | | | |
+| 19, 20 GiB | — | skipped by the old placement limits in this run | | | |
 | 20 GiB overcommit | 14.75 / 5.25 | 19.25 GiB | 0.75 GiB (GPU0) | 0 errors | +0.76 GiB |
 
 * Every page on the 2060 reads at 210–290 GB/s on the GPU, which is
@@ -91,10 +91,49 @@ Memory categories:
   * The process commit charge grows 1:1 with VRAM allocations (pagefile
     backing reservation) while the working set stays at +0. The aggregate
     VRAM is therefore also bounded by the system commit limit.
-* A single 256 MiB allocation per page means "one logical range spread over
+* A single allocation per page means "one logical range spread over
   two devices" (VyrGPU logical space). It is not one D3D12 resource visible to
   any application. The transparent layer mirrors resources instead
   (section 4).
+
+The original `max` log shows a MEASURED 19.25 GiB allocation with an
+ESTIMATED 512 MiB of slow pages on GPU0. The old retry removed those
+512 MiB plus another 256 MiB and stopped at 18.5 GiB. It never tried
+18.75 GiB as a standalone placement. The separate 20 GiB overcommit
+test used a different split. Neither experiment establishes a hard limit.
+
+### Capacity search on one GPU
+
+Separate hardware, 2027-01-02. NVIDIA GeForce RTX 4050 Laptop GPU,
+PCIe 4.0 x8, driver 610.74, Windows build 26300. The idle guard passed.
+DXGI reported 5923 MiB dedicated and a 5155 MiB budget at startup
+(MEASURED). See [the four tool reports](../bench/results/vram_capacity_4050/).
+The table gives MEASURED allocation sizes with correct data. Local
+residency is ESTIMATED from read bandwidth in every row.
+
+| Report | Options after `--sizes max` | Reserve per GPU | Checked allocation | Consecutive final passes |
+|---|---|---:|---:|---:|
+| `base.json` | pre-change build at `eafe4b4` | 256 MiB | 4864 MiB | 1 |
+| `budget.json` | default | 256 MiB | 4880 MiB | 2 |
+| `physical.json` | `--probe-physical` | 256 MiB | 5648 MiB | 2 |
+| `edge.json` | `--probe-physical --reserve-mb 64` | 64 MiB | 5808 MiB | 2 |
+
+With the same 256 MiB reserve, finer rounding recovered 16 MiB and
+the optional probe found another 768 MiB. The smaller reserve is a
+separate experiment. At 5824 MiB the slowest page read at 12.53 GB/s
+and process working set grew by 192 MiB. At 5808 MiB the two final
+minima were 187.31 and 187.37 GB/s, with zero GPU or host data errors
+(MEASURED). This result does not predict the desktop's capacity.
+
+For a new two-GPU check, close GPU workloads first. Probing above
+budget can cause paging and stalls. Keep the reports separate.
+
+```powershell
+.\build\bin\vram_capacity_checks.exe
+.\build\bin\vyr_vram.exe --sizes max --out build/budget.json
+.\build\bin\vyr_vram.exe --sizes max --probe-physical --out build/physical.json
+py -3 tests/check_vram_report.py --min-gpus 2 build/budget.json build/physical.json
+```
 
 ## 3. Aggregated compute (`vyr_compute`)
 

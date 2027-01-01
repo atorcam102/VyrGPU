@@ -103,7 +103,7 @@ the Vulkan SDK is installed).
 | tool | purpose | output |
 |---|---|---|
 | `vyr_probe` | GPUs, PCIe links, topology, every transfer path | `bench/results/topology.json` |
-| `vyr_vram` | VRAM aggregation with residency proof | `vram_aggregation.json` |
+| `vyr_vram` | Distributed memory checks and a bandwidth-based residency estimate | `vram_aggregation.json` |
 | `vyr_compute` | aggregated compute, 7 strategies, DAG | `compute_aggregation.json` |
 | `vyr_diag` | duplex, queue/engine overlap, power-state ramp | `diag.json` |
 | `vyr_model` | PCIe bottleneck model (measured vs estimated) | `pcie_model.json` |
@@ -112,6 +112,22 @@ the Vulkan SDK is installed).
 | `tests/run_layer_bench.py` | runs an unmodified D3D12 app natively and through the layer | `layer_*.json` |
 | `tests/run_ms_samples.py` | runs Microsoft's official samples natively and through the layer | `ms_samples.json` |
 | `tests/run_all_when_idle.py` | waits for idle GPUs, then runs everything | all of the above |
+
+### Find a repeatable VRAM placement
+
+Use idle GPUs. The first command stays inside the DXGI budget. The optional
+second command explores headroom above that budget and can cause paging or
+stutter. Both leave 256 MiB per GPU by default and write separate files.
+
+```powershell
+.\build\bin\vyr_vram.exe --sizes max --out build/budget.json
+.\build\bin\vyr_vram.exe --sizes max --probe-physical --out build/physical.json
+py -3 tests/check_vram_report.py build/budget.json build/physical.json
+```
+
+The final placement must pass twice. The tool measures a logical space
+across GPUs. Games using mirrored resources have different requirements.
+See [the measurements and limitations](docs/RESULTS.md#capacity-search-on-one-gpu).
 
 ## Using the virtual adapter with an application
 

@@ -1,8 +1,8 @@
 // vyr_vram - real VRAM aggregation test.
 //
 // For each target size, allocates a single logical range in the VyrGPU
-// logical space, distributed over the physical GPUs according to their DXGI
-// budgets, then:
+// logical space, distributed over the physical GPUs using live DXGI budgets,
+// with optional headroom probes up to dedicated memory minus usage and reserve:
 //   1. fills every page on its owning GPU with a deterministic pattern
 //      (generated on the GPU, no host upload),
 //   2. verifies every word on the GPU (mismatch counter + checksum),
@@ -11,14 +11,15 @@
 //   4. measures on-GPU read bandwidth per page with GPU timestamps. A page that
 //      had been demoted to system memory would read at PCIe speed (<1 GB/s on
 //      the RTX 2060, ~40 GB/s on the RTX 5070 Ti) instead of VRAM speed
-//      (hundreds of GB/s) - this is the residency proof,
+//      (hundreds of GB/s) - this is a residency estimate,
 //   5. records DXGI local / non-local segment usage per GPU and the process
 //      commit charge before/after, to separate VRAM residency from RAM paging.
 //
 // Usage: vyr_vram [--sizes 12,16,17,18,19,20,max] [--policy fill|prop|interleave]
-//                 [--reserve-mb 256] [--overcommit-mb N] [--out path]
+//                 [--reserve-mb 256] [--probe-physical | --overcommit-mb N] [--out path]
 #include "core/compute.h"
 #include "core/logical_space.h"
+#include "vram_capacity.h"
 
 #include <psapi.h>
 
@@ -26,6 +27,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <random>
 #include <sstream>
 
@@ -57,6 +59,26 @@ uint64_t add_capacity(uint64_t a, uint64_t b) {
   if (b > UINT64_MAX - a) fail("Capacity overflow");
   return a + b;
 }
+
+using Limits = CapacitySearch::Limits;
+
+uint64_t total_capacity(const Limits& limits) {
+  uint64_t total = 0;
+  for (auto v : limits) total = add_capacity(total, v);
+  return total;
+}
+
+Json byte_list(const Limits& limits) {
+  Json items = Json::array();
+  for (auto v : limits) items.push(v);
+  return items;
+}
+
+struct Verification {
+  bool data_ok;
+  bool known;
+  Limits slow_bytes;
+};
 
 uint64_t process_commit() {
   PROCESS_MEMORY_COUNTERS_EX pmc{};
@@ -93,7 +115,7 @@ int main(int argc, char** argv) {
   Placement policy = Placement::FillInOrder;
   uint64_t reserve = 256 * MiB;
   uint64_t overcommit = 0;
-  bool allow_busy = false;
+  bool allow_busy = false, probe_physical = false;
   std::string out = "bench/results/vram_aggregation.json";
   try {
     for (int i = 1; i < argc; ++i) {
@@ -117,12 +139,18 @@ int main(int argc, char** argv) {
         else fail("Unknown placement policy: " + p);
       } else if (a == "--reserve-mb") reserve = parse_mib(next());
       else if (a == "--overcommit-mb") overcommit = parse_mib(next());
+      else if (a == "--probe-physical") probe_physical = true;
       else if (a == "--out") out = next();
       else if (a == "--allow-busy") allow_busy = true;
       else fail("Unknown argument: " + a);
     }
     std::vector<uint64_t> requests;
     for (const auto& sz : sizes) requests.push_back(sz == "max" ? 0 : parse_gib(sz));
+    const bool has_max = std::find(requests.begin(), requests.end(), 0) != requests.end();
+    if (probe_physical && (overcommit || allow_busy || !has_max))
+      fail("--probe-physical requires max and cannot be combined with --overcommit-mb or --allow-busy");
+    if (probe_physical)
+      std::puts("Physical probe: may exceed the DXGI budget and cause paging or stutter. Use only on idle GPUs.");
     auto gpus = enumerate_gpus();
     if (gpus.empty()) fail("No discrete D3D12 GPUs available");
     if (!ensure_gpus_idle(gpus, allow_busy)) return 2;
@@ -156,66 +184,20 @@ int main(int argc, char** argv) {
     }
     report["gpus"] = gj;
     report["system_ram_available_bytes"] = available_phys();
+    report["reserve_per_gpu_bytes"] = reserve;
+    report["overcommit_bytes"] = overcommit;
+    report["probe_physical"] = probe_physical;
+    report["capacity_step_bytes"] = kCapacityStep;
     Json runs = Json::array();
 
-    // Per-GPU placement limits: budget minus current usage minus a reserve.
-    std::vector<uint64_t> limits;
-    uint64_t max_effective = 0;
-    for (size_t i = 0; i < gp.size(); ++i) {
-      uint64_t free_b = idle[i].local_budget - std::min(idle[i].local_budget, idle[i].local_usage);
-      free_b -= std::min(free_b, reserve);
-      free_b = free_b / (256 * MiB) * (256 * MiB);
-      if (i == gp.size() - 1) free_b = add_capacity(free_b, overcommit);
-      limits.push_back(free_b);
-      max_effective = add_capacity(max_effective, free_b);
-    }
-    std::printf("Physical aggregate %s, placement limits:", fmt_bytes(physical_total).c_str());
-    for (size_t i = 0; i < gp.size(); ++i) std::printf(" gpu%zu=%s", i, fmt_bytes(limits[i]).c_str());
-    std::printf("  (max effective %s)\n", fmt_bytes(max_effective).c_str());
-
-    bool verified = false, failed = false;
-    int retry = 0;
-    for (size_t si = 0; si < sizes.size();) {
-      const size_t index = si++;
-      const int attempt = retry;
-      retry = 0;
-      const std::string& sz = sizes[index];
-      uint64_t target = sz == "max" ? max_effective : requests[index];
-      std::printf("\n=== target %s (%s) ===\n", sz.c_str(), fmt_bytes(target).c_str());
-      Json run = Json::object();
-      run["target"] = sz;
-      run["target_bytes"] = target;
-      run["attempt"] = attempt;
-      {
-        Json lj = Json::array();
-        for (auto l : limits) lj.push(l);
-        run["placement_limits_bytes"] = lj;
-      }
-      if (!target || target > max_effective) {
-        std::printf("  SKIP: exceeds max effective capacity %s\n", fmt_bytes(max_effective).c_str());
-        run["status"] = "skipped_exceeds_capacity";
-        if (!target) failed = true;
-        runs.push(run);
-        continue;
-      }
+    auto measure = [&](uint64_t target, const Limits& limits, const std::vector<MemoryInfo>& before,
+                       Json& run) -> Verification {
       const uint64_t commit0 = process_commit();
       const uint64_t ws0 = process_working_set();
       const uint64_t avail0 = available_phys();
-      std::vector<MemoryInfo> before;
-      for (auto* g : gp) before.push_back(g->memory_info());
-
       LogicalSpace space(gp, 256 * MiB);
       double t0 = now_sec();
-      uint64_t base = 0;
-      try {
-        base = space.allocate(target, policy, limits);
-      } catch (const std::exception& e) {
-        std::printf("  ALLOCATION FAILED: %s\n", e.what());
-        run["status"] = std::string("allocation_failed: ") + e.what();
-        failed = true;
-        runs.push(run);
-        continue;
-      }
+      const uint64_t base = space.allocate(target, policy, limits);
       double t_alloc = now_sec() - t0;
       const uint32_t seed = 0xC0FFEEu ^ static_cast<uint32_t>(target >> 20);
 
@@ -309,7 +291,12 @@ int main(int argc, char** argv) {
 
       // Memory accounting while everything is allocated and was just touched.
       std::vector<MemoryInfo> after;
-      for (auto* g : gp) after.push_back(g->memory_info());
+      std::vector<double> verify_link;
+      for (auto* g : gp) {
+        after.push_back(g->memory_info());
+        refresh_live_link(g->pci(), g->desc().VendorId);
+        verify_link.push_back(g->pci().theoretical_bw_effective() / 1e9);
+      }
       const uint64_t commit1 = process_commit();
       const uint64_t ws1 = process_working_set();
       const uint64_t avail1 = available_phys();
@@ -351,10 +338,10 @@ int main(int argc, char** argv) {
             ++n;
             gpu_errors += r.errors;
           }
-        // The link can change power states after enumeration. Without a
-        // valid link rate a zero threshold would classify every page as local.
+        // A long host check on GPU0 can leave GPU1 at idle link speed.
+        // Use the higher rate observed after verification and readback.
         refresh_live_link(gp[g]->pci(), gp[g]->desc().VendorId);
-        double link = gp[g]->pci().theoretical_bw_effective() / 1e9;
+        const double link = std::max(verify_link[g], gp[g]->pci().theoretical_bw_effective() / 1e9);
         const bool link_known = std::isfinite(link) && link > 0;
         const bool known = n > 0 && link_known;
         if (n) residency_known &= known;
@@ -384,7 +371,7 @@ int main(int argc, char** argv) {
         o["demoted_bytes_detected_by_bandwidth"] = known ? Json(demoted[g]) : Json();
         per.push(o);
         const char* label = !n ? "NO PAGES" : !known ? "UNKNOWN LINK" :
-                            vram ? "VRAM-resident" : "SOME PAGES IN SYSTEM RAM";
+                            vram ? "likely local" : "SLOW PAGES (possible paging)";
         std::printf("  gpu%zu %-26s pages %3d  alloc %10s  local %+7.2f GiB  nonlocal %+6.2f GiB  ",
                     g, gp[g]->name().c_str(), n, fmt_bytes(st.allocated_per_gpu[g]).c_str(), double(local_delta) / GiB,
                     double(nonlocal_delta) / GiB);
@@ -402,12 +389,11 @@ int main(int argc, char** argv) {
         paged_total += demoted[g];
       }
       const bool complete = !incomplete_passes && !checksum_mismatches && checked_words == 2 * (alloc_total / 4);
-      bool ok = complete && alloc_total == align_up(target, 64 * KiB) && spot_bytes > 0 &&
-                gpu_errors == 0 && spot_errors == 0;
-      verified |= ok;
-      failed |= !ok;
+      const bool placement_ok = target != total_capacity(limits) || st.allocated_per_gpu == limits;
+      const bool ok = complete && placement_ok && alloc_total == align_up(target, 64 * KiB) &&
+                      spot_bytes > 0 && gpu_errors == 0 && spot_errors == 0;
       if (residency_known)
-        std::printf("  allocated %s | resident(VRAM) %s | paged/non-local %s\n", fmt_bytes(alloc_total).c_str(),
+        std::printf("  allocated %s | ESTIMATED resident %s | slow pages %s\n", fmt_bytes(alloc_total).c_str(),
                     fmt_bytes(resident_total).c_str(), fmt_bytes(paged_total).c_str());
       else
         std::printf("  allocated %s | residency unknown (missing PCIe link rate)\n", fmt_bytes(alloc_total).c_str());
@@ -454,32 +440,105 @@ int main(int argc, char** argv) {
       run["time_fill_verify_s"] = t_fill_verify;
       run["time_verify2_s"] = t_verify2;
       run["time_spot_s"] = t_spot;
-      runs.push(run);
-      space.release();
-      // Wait until the OS has actually reclaimed the freed video memory, so
-      // the next run starts from the idle budget (frees are deferred).
+      return {ok, residency_known, std::move(demoted)};
+    };
+
+    // Let deferred frees settle before taking another budget sample, including
+    // after a failed allocation. The next sample still charges outstanding use.
+    auto wait_for_release = [&](const std::vector<MemoryInfo>& before) {
       for (int w = 0; w < 200; ++w) {
         bool back = true;
-        for (size_t g = 0; g < gp.size(); ++g)
-          if (gp[g]->memory_info().local_usage > idle[g].local_usage + 64 * MiB) back = false;
+        for (size_t g = 0; g < gp.size(); ++g) {
+          const uint64_t usage = gp[g]->memory_info().local_usage;
+          if (usage > before[g].local_usage && usage - before[g].local_usage >= kCapacityStep) back = false;
+        }
         if (back) break;
         Sleep(50);
       }
-      // Automatic capacity calibration: for "max", shrink the limit of any GPU
-      // whose pages were demoted and retry until everything stays in VRAM.
-      if (ok && residency_known && sz == "max" && paged_total > 0 && attempt < 4) {
-        max_effective = 0;
+    };
+
+    bool verified = false, failed = false;
+    for (size_t index = 0; index < requests.size(); ++index) {
+      const bool maximum = !requests[index];
+      std::optional<CapacitySearch> search;
+      bool confirmed = false;
+      const int attempts = maximum ? CapacitySearch::kMaxAttempts : 1;
+      for (int attempt = 0; attempt < attempts; ++attempt) {
+        std::vector<MemoryInfo> before;
+        Limits budget, usage, start, ceiling;
         for (size_t g = 0; g < gp.size(); ++g) {
-          if (demoted[g]) {
-            limits[g] -= std::min(limits[g], align_up(demoted[g], 256 * MiB));
-            limits[g] -= std::min(limits[g], 256 * MiB);
-          }
-          max_effective = add_capacity(max_effective, limits[g]);
+          const auto info = gp[g]->memory_info();
+          before.push_back(info);
+          budget.push_back(info.local_budget);
+          usage.push_back(info.local_usage);
+          const uint64_t physical = gp[g]->dedicated_vram();
+          const uint64_t hard_limit = capacity_limit(physical, info.local_usage, reserve);
+          uint64_t room = std::min(hard_limit, capacity_limit(info.local_budget, info.local_usage, reserve));
+          if (g + 1 == gp.size()) room = add_capacity(room, overcommit);
+          // Explicit numeric sizes can still exercise overcommit. A max
+          // search must never certify more than the dedicated memory limit.
+          if (maximum) room = std::min(hard_limit, room - room % kCapacityStep);
+          start.push_back(room);
+          ceiling.push_back(maximum && probe_physical ? hard_limit : room);
         }
-        std::printf("  -> recalibrating: new max effective %s\n", fmt_bytes(max_effective).c_str());
-        retry = attempt + 1;
-        --si;
+        if (maximum && !search) search.emplace(start, ceiling);
+        const Limits limits = maximum ? search->next(ceiling) : start;
+        const uint64_t capacity = total_capacity(limits);
+        const uint64_t target = maximum ? capacity : requests[index];
+        std::printf("\n=== target %s (%s), attempt %d ===\n", sizes[index].c_str(), fmt_bytes(target).c_str(), attempt);
+        Json run = Json::object();
+        run["target"] = sizes[index];
+        run["target_bytes"] = target;
+        run["attempt"] = attempt;
+        run["local_budget_before_bytes"] = byte_list(budget);
+        run["local_usage_before_bytes"] = byte_list(usage);
+        run["live_ceiling_bytes"] = byte_list(ceiling);
+        run["placement_limits_bytes"] = byte_list(limits);
+        if (!target || target > capacity) {
+          std::printf("  SKIP: available capacity %s\n", fmt_bytes(capacity).c_str());
+          run["status"] = target ? "skipped_exceeds_capacity" : "no_capacity";
+          runs.push(run);
+          break;
+        }
+        bool retry = false;
+        try {
+          const auto result = measure(target, limits, before, run);
+          verified |= result.data_ok;
+          failed |= !result.data_ok;
+          if (maximum && result.data_ok && result.known) {
+            confirmed = search->observe(result.slow_bytes);
+            run["confirmed_max"] = confirmed;
+            retry = !confirmed;
+            if (confirmed) {
+              std::printf("  Confirmed placement: %llu MiB (residency estimated from bandwidth)\n", target / MiB);
+              for (size_t g = 0; g < limits.size(); ++g) std::printf("    gpu%zu: %llu MiB\n", g, limits[g] / MiB);
+            } else if (run["status"].str() == "pass") {
+              // Older readers collect all "pass" records as usable capacity.
+              run["status"] = "provisional";
+            }
+          }
+        } catch (const PageOutOfMemory& e) {
+          std::printf("  ALLOCATION FAILED: %s\n", e.what());
+          run["status"] = "out_of_memory";
+          run["gpu"] = uint64_t(e.gpu);
+          if (maximum) search->out_of_memory(e.gpu);
+          retry = maximum;
+          failed = !maximum;
+        } catch (const std::exception& e) {
+          std::fprintf(stderr, "VRAM probe failed: %s\n", e.what());
+          run["status"] = "probe_failed";
+          failed = true;
+        }
+        runs.push(std::move(run));
+        if (failed) break;
+        if (retry || index + 1 < requests.size()) wait_for_release(before);
+        if (!retry) break;
       }
+      if (maximum && !confirmed) {
+        std::fprintf(stderr, "No repeatable all-local placement confirmed for max. Check the attempt log.\n");
+        failed = true;
+      }
+      if (failed) break;
     }
     report["policy"] = policy == Placement::FillInOrder ? "fill" : policy == Placement::Proportional ? "prop" : "interleave";
     report["runs"] = runs;

@@ -81,13 +81,41 @@ page must report its full word count in both passes. The two checksums
 must agree, in addition to the GPU mismatch and host spot checks. This
 keeps an untouched, zeroed error counter from passing on its own.
 
-Automatic capacity calibration uses a heuristic. A page reading below
-four times the theoretical PCIe payload rate is treated as nonlocal.
-The tool lowers that GPU's limit and retries a maximum-size allocation.
-An unavailable link rate leaves residency unknown and disables that retry.
-GPUs with no pages have no bandwidth or residency samples. They do not
-affect the aggregate classification. Each timestamp resolve requires
-a fresh stamp for every index in its range.
+#### Capacity search
+
+`vyr_vram --sizes max` samples the [DXGI budget and process usage](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/ns-dxgi1_4-dxgi_query_video_memory_info)
+before each trial. The default ceiling is the smaller of the budget and
+dedicated memory, less current usage and one reserve per GPU (256 MiB
+by default). Round down to 16 MiB. Full pages stay at 256 MiB.
+Numeric requests and successive searches start with independent limits.
+
+`--probe-physical` starts with the budget-based placement and lets each
+GPU grow toward dedicated memory less usage and the same reserve. Growth
+starts at 256 MiB and doubles while there is room. Falling live ceilings
+can only narrow the search. This opt-in experiment can cause paging or
+stalls. It never requests a larger [Windows budget](https://learn.microsoft.com/en-us/windows/win32/direct3d12/residency).
+`--overcommit-mb` remains a separate diagnostic for the last GPU.
+
+The verifier estimates residency from steady page bandwidth. It uses
+the higher PCIe payload rate sampled after verification and readback.
+A page below four times that rate suggests a spill. A slow page can also
+reflect clock changes or dispatch overhead, especially on tiny explicit
+requests. Each timestamp resolve requires a fresh stamp for every index.
+
+The first spill suggests a smaller trial on that GPU. The search then
+bisects the gap between a passing size and the failed size, down to
+16 MiB. Only a page allocation returning `E_OUTOFMEMORY` triggers
+allocation backoff. Other errors and incomplete data checks fail the run.
+An unknown link on a GPU with pages prevents confirmation. Unused GPUs
+do not contribute samples. A changing budget or timing noise can change
+the result between runs.
+
+Only a nonempty placement that passes on two consecutive fresh allocations
+after convergence gets `confirmed_max: true` and status `pass`. Earlier
+all-local trials are `provisional`. A failed confirmation reopens the
+affected range. No confirmed result within 32 attempts means a nonzero
+exit. The reported placement applies to this process and workload at the
+time of the check. It does not change the virtual adapter's advertised VRAM.
 
 ### Scheduler (`scheduler.*`, `tools/vyr_compute`)
 `T_g(n) = L_g + fill_g + n·max(in/BW_h2d, out/BW_d2h, (in/BW_h2d+out/BW_d2h)/duplex, 1/R_g)`

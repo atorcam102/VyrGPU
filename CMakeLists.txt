@@ -31,6 +31,10 @@ target_link_libraries(vyr_core PUBLIC d3d12 dxgi d3dcompiler setupapi cfgmgr32 g
 add_executable(logical_space_checks tests/logical_space_checks.cpp)
 target_link_libraries(logical_space_checks PRIVATE vyr_core)
 
+add_executable(vram_capacity_checks tests/vram_capacity_checks.cpp)
+target_include_directories(vram_capacity_checks PRIVATE tools)
+target_link_libraries(vram_capacity_checks PRIVATE vyr_core)
+
 foreach(tool vyr_probe vyr_vram vyr_compute vyr_model vyr_diag)
   add_executable(${tool} tools/${tool}.cpp)
   target_link_libraries(${tool} PRIVATE vyr_core)
