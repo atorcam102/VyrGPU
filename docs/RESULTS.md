@@ -453,8 +453,10 @@ The new checks have been compiled only.
 Run `python tests/run_vk_sync.py` after a clean build on a PC with distinct
 discrete GPU models. It first runs `vk_wait_tests` for wait aggregation,
 queue matching, present submission order and template layouts. The
-offscreen `vk_spin --sync` path
-requires `VK_KHR_timeline_semaphore` and `VK_KHR_synchronization2`. It
+offscreen `vk_spin --sync` path requires `VK_KHR_timeline_semaphore`
+and `VK_KHR_synchronization2`. It keeps one instance alive through two
+more create/destroy cycles, checks group ownership and then renders
+using the first instance. It
 exercises mixed KHR and core calls, events, partial mappings, descriptor
 pool reuse and a graphics pipeline batch. The output lists optional KHR
 mapping, copy and template paths. It also reports the memory types used

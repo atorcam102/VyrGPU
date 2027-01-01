@@ -5,7 +5,6 @@
 "vkCreateInstance",
 "vkCreateSharedSwapchainsKHR",
 "vkCreateWin32SurfaceKHR",
-"vkDestroyInstance",
 "vkDestroySurfaceKHR",
 "vkEnumerateDeviceLayerProperties",
 "vkEnumerateInstanceExtensionProperties",

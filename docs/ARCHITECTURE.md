@@ -103,6 +103,10 @@ System32's loader, for that application only.
   forbids.
 
 Stage 1, done:
+- Each `VkInstance` owns its physical device handles. A complete snapshot
+  is shared by device and group enumeration for that instance and dropped
+  on `vkDestroyInstance`. A changing member list requires a new instance.
+  Incomplete internal enumerations are retried before publishing results.
 - The discrete GPUs are chosen like the D3D12 layer does: the GPU driving
   the display first (matched through DXGI by LUID), then by VRAM.
 - They are presented as the first physical device, named "VyrGPU Virtual

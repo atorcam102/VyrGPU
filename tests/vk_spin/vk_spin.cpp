@@ -17,6 +17,7 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -177,15 +178,56 @@ static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImage
   vkCmdPipelineBarrier(cb, ss, ds, 0, 0, nullptr, 0, nullptr, 1, &b);
 }
 
+static void require(bool ok, const char* what) {
+  if (!ok) {
+    fprintf(stderr, "Sync check failed: %s\n", what);
+    exit(1);
+  }
+}
+
+// Keep one instance alive through two create/destroy cycles. Resolve each
+// command on its own instance, and enumerate groups first on the new ones.
+static void check_instances(HMODULE vk, const VkInstanceCreateInfo& ci, VkInstance first,
+                            const std::vector<VkPhysicalDevice>& original) {
+  for (int pass = 0; pass < 2; ++pass) {
+    VkInstance second = VK_NULL_HANDLE;
+    CHECK(vkCreateInstance(&ci, nullptr, &second));
+    auto groups =
+        reinterpret_cast<PFN_vkEnumeratePhysicalDeviceGroups>(gipa(second, "vkEnumeratePhysicalDeviceGroups"));
+    auto devices = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(gipa(second, "vkEnumeratePhysicalDevices"));
+    auto destroy = pass ? reinterpret_cast<PFN_vkDestroyInstance>(GetProcAddress(vk, "vkDestroyInstance"))
+                        : reinterpret_cast<PFN_vkDestroyInstance>(gipa(second, "vkDestroyInstance"));
+    require(groups && devices && destroy, "second instance dispatch");
+    uint32_t count = 0;
+    CHECK(groups(second, &count, nullptr));
+    require(count > 0, "missing physical device groups");
+    std::vector<VkPhysicalDeviceGroupProperties> list(count);
+    for (auto& group : list) group.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GROUP_PROPERTIES;
+    CHECK(groups(second, &count, list.data()));
+    uint32_t n = 0;
+    CHECK(devices(second, &n, nullptr));
+    require(n == original.size(), "inconsistent physical device count");
+    std::vector<VkPhysicalDevice> current(n);
+    CHECK(devices(second, &n, current.data()));
+    require(n == original.size(), "short physical device list");
+    for (auto pd : current) {
+      require(std::find(original.begin(), original.end(), pd) == original.end(), "device from another instance");
+      uint32_t matches = 0;
+      for (const auto& group : list)
+        for (uint32_t j = 0; j < group.physicalDeviceCount; ++j)
+          if (pd == group.physicalDevices[j]) ++matches;
+      require(matches == 1, "physical device group membership");
+    }
+    destroy(second, nullptr);
+    CHECK(vkEnumeratePhysicalDevices(first, &n, current.data()));
+    require(n == original.size() && current == original, "first instance changed after destroying the second");
+  }
+  printf("Instance isolation and group checks passed\n");
+}
+
 // Mix KHR and core calls so a signal sent to just one GPU cannot pass a
 // mirrored wait through the other entry point. Keep all waits bounded here.
 static void check_sync(VkQueue queue, uint32_t family, bool map2, bool copy2, VkDeviceSize atom) {
-  auto require = [](bool ok, const char* what) {
-    if (!ok) {
-      fprintf(stderr, "Sync check failed: %s\n", what);
-      exit(1);
-    }
-  };
   VkFence fences[2];
   VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   CHECK(vkCreateFence(g_dev, &fci, nullptr, &fences[0]));
@@ -418,6 +460,9 @@ int main(int argc, char** argv) {
   }
   std::vector<VkPhysicalDevice> pds(n);
   CHECK(vkEnumeratePhysicalDevices(inst, &n, pds.data()));
+  pds.resize(n);
+  require(!pds.empty(), "empty physical device list");
+  if (sync) check_instances(vk, ici, inst, pds);
   VkPhysicalDeviceProperties props{};
   for (auto pd : pds) {
     vkGetPhysicalDeviceProperties(pd, &props);

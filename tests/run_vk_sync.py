@@ -30,7 +30,8 @@ def render(folder, gpu=None):
     print(output, end="")
     run.check_returncode()
     expected = gpu or "VyrGPU Virtual Graphics Adapter"
-    if f"GPU: {expected}" not in output.splitlines() or "Queue, fence, event and timeline checks passed" not in output:
+    if (f"GPU: {expected}" not in output.splitlines() or "Instance isolation and group checks passed" not in output
+            or "Queue, fence, event and timeline checks passed" not in output):
         raise SystemExit(f"Missing sync checks or unexpected adapter (wanted {expected})")
     hashes = re.search(r"last frame hash ([0-9a-f]{16}); run hash ([0-9a-f]{16})", output)
     if not hashes:
@@ -78,9 +79,13 @@ def main():
         stage = re.search(r"application device on GPU0, (\d+) shadow device\(s\).*stage 2 \(VYR_MODE=broadcast\)", log)
         if not stage:
             raise SystemExit("No mirrored device. Check that the shim loaded and both GPUs are available")
-        members = re.findall(r"physical GPU \d+: (.+?) \(\d+ MiB\)", log)
-        if int(stage.group(1)) != len(members) - 1:
-            raise SystemExit("Some listed GPUs have no shadow device")
+        scans = re.findall(r"physical GPU (\d+): (.+?) \(\d+ MiB\)", log)
+        count = int(stage.group(1)) + 1
+        # One long-lived instance and two short-lived probes. Each must
+        # enumerate its own devices, including after loader handle reuse.
+        members = [name for _, name in scans[:count]]
+        if len(members) != count or scans != [(str(i), name) for i, name in enumerate(members)] * 3:
+            raise SystemExit("Missing or inconsistent physical members across three instances")
         if len(set(members)) < 2 or len(set(members)) != len(members):
             raise SystemExit("Native comparison needs distinct GPU names")
         if "no twin" in log or "failed" in log:

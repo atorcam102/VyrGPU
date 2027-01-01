@@ -146,7 +146,7 @@ EXPORTS
   vkDestroyFramebuffer=Vyr_vkDestroyFramebuffer
   vkDestroyImage=Vyr_vkDestroyImage
   vkDestroyImageView=Vyr_vkDestroyImageView
-  vkDestroyInstance=Vyr_vk_vkDestroyInstance
+  vkDestroyInstance=Vyr_vkDestroyInstance
   vkDestroyPipeline=Vyr_vkDestroyPipeline
   vkDestroyPipelineCache=Vyr_vkDestroyPipelineCache
   vkDestroyPipelineLayout=Vyr_vkDestroyPipelineLayout
