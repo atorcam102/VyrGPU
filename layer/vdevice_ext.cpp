@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 
 namespace vyrl {
 
@@ -51,19 +52,14 @@ static void unsupported(const char* what) {
 }
 
 HRESULT VDevice::finish_resource(VResource* o, HRESULT hr, REFIID riid, void** ppv) {
-  if (FAILED(hr)) {
-    o->Release();
-    return hr;
+  if (ppv) *ppv = nullptr;
+  if (SUCCEEDED(hr) && ppv) {
+    o->desc_ = o->r[0]->GetDesc();
+    hr = o->finish_init();
+    if (SUCCEEDED(hr)) hr = o->QueryInterface(riid, ppv);
   }
-  o->desc_ = o->r[0]->GetDesc();
-  o->finish_init();
-  if (!ppv) {
-    o->Release();
-    return S_FALSE;
-  }
-  hr = o->QueryInterface(riid, ppv);
   o->Release();
-  return hr;
+  return !ppv && SUCCEEDED(hr) ? S_FALSE : hr;
 }
 
 template <class V>
@@ -87,56 +83,108 @@ HRESULT VDevice::CreatePipelineLibrary(const void*, SIZE_T, REFIID, void** pp) {
 
 namespace {
 struct MultiFenceWait {
-  std::vector<HANDLE> ev;   // one event per (virtual fence, GPU)
-  std::vector<int> owner;   // virtual fence index of each event
-  int fences;
-  bool any;
-  HANDLE user;
+  std::vector<HANDLE> events;
+  std::vector<UINT> owner;
+  std::vector<UINT> remaining;
+  HANDLE user = nullptr;
+
+  ~MultiFenceWait() {
+    for (HANDLE h : events)
+      if (h) CloseHandle(h);
+    if (user) CloseHandle(user);
+  }
+
+  HRESULT wait() {
+    if (remaining.empty()) {
+      // Manual-reset events stay signaled while subsequent groups finish.
+      for (size_t i = 0; i < events.size(); i += MAXIMUM_WAIT_OBJECTS) {
+        DWORD n = DWORD(std::min<size_t>(MAXIMUM_WAIT_OBJECTS, events.size() - i));
+        if (WaitForMultipleObjects(n, events.data() + i, TRUE, INFINITE) == WAIT_FAILED)
+          return HRESULT_FROM_WIN32(GetLastError());
+      }
+      return S_OK;
+    }
+
+    // ANY is satisfied by every member of one logical fence. Retire each
+    // completed event so a partially complete fence cannot wake us in a loop.
+    size_t active = events.size();
+    while (active) {
+      for (size_t i = 0; i < active; i += MAXIMUM_WAIT_OBJECTS) {
+        DWORD n = DWORD(std::min<size_t>(MAXIMUM_WAIT_OBJECTS, active - i));
+        // With more than one group, give later groups a chance to win.
+        DWORD ms = active <= MAXIMUM_WAIT_OBJECTS ? INFINITE : (i == 0 ? 5 : 0);
+        DWORD result = WaitForMultipleObjects(n, events.data() + i, FALSE, ms);
+        if (result == WAIT_FAILED) return HRESULT_FROM_WIN32(GetLastError());
+        if (result == WAIT_TIMEOUT) continue;
+        size_t k = i + (result - WAIT_OBJECT_0);
+        if (--remaining[owner[k]] == 0) return S_OK;
+        --active;
+        std::swap(events[k], events[active]);
+        std::swap(owner[k], owner[active]);
+        break;
+      }
+    }
+    return E_FAIL;
+  }
 };
 
-void wait_multi(MultiFenceWait* m) {
-  if (!m->any) {
-    for (size_t i = 0; i < m->ev.size(); i += MAXIMUM_WAIT_OBJECTS)
-      WaitForMultipleObjects(DWORD(std::min<size_t>(MAXIMUM_WAIT_OBJECTS, m->ev.size() - i)), &m->ev[i], TRUE, INFINITE);
-  } else {
-    // ANY: done when every physical copy of at least one virtual fence completed.
-    for (;;) {
-      bool done = false;
-      for (int f = 0; f < m->fences && !done; ++f) {
-        bool all = true;
-        for (size_t i = 0; i < m->ev.size(); ++i)
-          if (m->owner[i] == f && WaitForSingleObject(m->ev[i], 0) != WAIT_OBJECT_0) all = false;
-        done = all;
-      }
-      if (done) break;
-      WaitForMultipleObjects(DWORD(std::min<size_t>(MAXIMUM_WAIT_OBJECTS, m->ev.size())), m->ev.data(), FALSE, 50);
-    }
-  }
-  if (m->user) SetEvent(m->user);
-  for (HANDLE h : m->ev) CloseHandle(h);
-  delete m;
+void CALLBACK wait_multi_cb(PTP_CALLBACK_INSTANCE instance, void* ctx) {
+  std::unique_ptr<MultiFenceWait> m(static_cast<MultiFenceWait*>(ctx));
+  CallbackMayRunLong(instance);
+  HRESULT hr = m->wait();
+  if (FAILED(hr)) VLOG("asynchronous fence wait failed: 0x%08lx", (unsigned long)hr);
+  else if (!SetEvent(m->user)) VLOG("could not signal fence event: %lu", GetLastError());
 }
-
-void CALLBACK wait_multi_cb(PTP_CALLBACK_INSTANCE, void* ctx) { wait_multi(static_cast<MultiFenceWait*>(ctx)); }
 }  // namespace
 
 HRESULT VDevice::SetEventOnMultipleFenceCompletion(ID3D12Fence* const* fences, const UINT64* values, UINT n,
                                                    D3D12_MULTIPLE_FENCE_WAIT_FLAGS flags, HANDLE e) {
-  auto* m = new MultiFenceWait{{}, {}, int(n), (flags & D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY) != 0, e};
+  if (!n || !fences || !values || (flags != D3D12_MULTIPLE_FENCE_WAIT_FLAG_ALL &&
+                                  flags != D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY)) return E_INVALIDARG;
+  const bool any = flags == D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY;
+  bool ready = !any;
+  for (UINT i = 0; i < n; ++i) {
+    if (!fences[i]) return E_INVALIDARG;
+    bool complete = fences[i]->GetCompletedValue() >= values[i];
+    ready = any ? ready || complete : ready && complete;
+  }
+  if (ready) return (!e || SetEvent(e)) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+
+  std::unique_ptr<MultiFenceWait> m;
+  try {
+    m = std::make_unique<MultiFenceWait>();
+    m->events.resize(size_t(n) * n_);
+    if (any) {
+      m->owner.resize(m->events.size());
+      m->remaining.assign(n, n_);
+    }
+  } catch (const std::bad_alloc&) {
+    return E_OUTOFMEMORY;
+  }
+  // The caller can close its handle as soon as registration returns. Keep
+  // a private reference so a later callback cannot signal a recycled handle.
+  if (e && !DuplicateHandle(GetCurrentProcess(), e, GetCurrentProcess(), &m->user, 0, FALSE, DUPLICATE_SAME_ACCESS))
+    return HRESULT_FROM_WIN32(GetLastError());
   for (UINT i = 0; i < n; ++i) {
     VFence* vf = V_<VFence>(fences[i]);
     FOR_G {
-      HANDLE h = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-      vf->f[g]->SetEventOnCompletion(values[i], h);
-      m->ev.push_back(h);
-      m->owner.push_back(int(i));
+      size_t k = size_t(i) * n_ + g;
+      HANDLE h = m->events[k] = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+      if (!h) return HRESULT_FROM_WIN32(GetLastError());
+      HRESULT hr = vf->f[g]->SetEventOnCompletion(values[i], h);
+      if (FAILED(hr)) return hr;
+      if (any) m->owner[k] = i;
     }
   }
-  if (!e) {
-    wait_multi(m);  // blocking form
-    return S_OK;
+  if (!e) return m->wait();
+  // Never block the submitting thread on a failed registration. It might
+  // be the very thread that must signal the fence.
+  MultiFenceWait* work = m.release();
+  if (!TrySubmitThreadpoolCallback(wait_multi_cb, work, nullptr)) {
+    HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
+    delete work;
+    return hr;
   }
-  if (!TrySubmitThreadpoolCallback(wait_multi_cb, m, nullptr)) wait_multi(m);
   return S_OK;
 }
 
@@ -308,26 +356,44 @@ HRESULT VDevice::CreateReservedResource1(const D3D12_RESOURCE_DESC*, D3D12_RESOU
   return DXGI_ERROR_UNSUPPORTED;
 }
 
-// Allocation info must satisfy every GPU: answer with the GPU that needs most.
-template <class F>
-static D3D12_RESOURCE_ALLOCATION_INFO max_alloc_info(int n, D3D12_RESOURCE_ALLOCATION_INFO1* out, UINT count, F query) {
-  D3D12_RESOURCE_ALLOCATION_INFO best{};
-  std::vector<D3D12_RESOURCE_ALLOCATION_INFO1> tmp(count);
-  for (int g = 0; g < n; ++g) {
-    auto r = query(g, out ? tmp.data() : nullptr);
-    if (g == 0 || r.SizeInBytes > best.SizeInBytes || r.Alignment > best.Alignment) {
-      best.SizeInBytes = std::max(best.SizeInBytes, r.SizeInBytes);
-      best.Alignment = std::max(best.Alignment, r.Alignment);
-      if (out) std::copy(tmp.begin(), tmp.end(), out);
+// Different resources in the same request can be largest on different
+// GPUs. Pack the per-resource maxima in input order, including tail padding.
+// This also gives callers that omit the optional output array the same size.
+template <class Desc, class Query>
+static D3D12_RESOURCE_ALLOCATION_INFO allocation_layout(int members, UINT count, const Desc* descriptions,
+                                                        D3D12_RESOURCE_ALLOCATION_INFO1* out, Query query) {
+  if (!count || !descriptions) return {UINT64_MAX, 0};
+  UINT64 end = 0, alignment = 1;
+  for (UINT i = 0; i < count; ++i) {
+    UINT64 size = 0, align = 1;
+    for (int g = 0; g < members; ++g) {
+      auto r = query(g, i);
+      if (r.SizeInBytes == UINT64_MAX || !r.Alignment || (r.Alignment & (r.Alignment - 1)))
+        return {UINT64_MAX, r.Alignment};
+      size = std::max(size, r.SizeInBytes);
+      align = std::max(align, r.Alignment);
     }
+    alignment = std::max(alignment, align);
+    if (end > UINT64_MAX - (align - 1)) return {UINT64_MAX, alignment};
+    UINT64 offset = (end + (align - 1)) & ~(align - 1);
+    if (size > UINT64_MAX - offset) return {UINT64_MAX, alignment};
+    if (out) out[i] = {offset, align, size};
+    end = offset + size;
   }
-  return best;
+  if (end > UINT64_MAX - (alignment - 1)) return {UINT64_MAX, alignment};
+  return {(end + (alignment - 1)) & ~(alignment - 1), alignment};
+}
+
+D3D12_RESOURCE_ALLOCATION_INFO VDevice::GetResourceAllocationInfo(UINT mask, UINT n, const D3D12_RESOURCE_DESC* d) {
+  return allocation_layout(n_, n, d, nullptr, [&](int g, UINT i) {
+    return dev_[g]->GetResourceAllocationInfo(mask, 1, d + i);
+  });
 }
 
 D3D12_RESOURCE_ALLOCATION_INFO VDevice::GetResourceAllocationInfo1(UINT mask, UINT n, const D3D12_RESOURCE_DESC* d,
                                                                    D3D12_RESOURCE_ALLOCATION_INFO1* info) {
-  return max_alloc_info(n_, info, n, [&](int g, D3D12_RESOURCE_ALLOCATION_INFO1* i) {
-    return dv<ID3D12Device4>(4, g)->GetResourceAllocationInfo1(mask, n, d, i);
+  return allocation_layout(n_, n, d, info, [&](int g, UINT i) {
+    return dv<ID3D12Device4>(4, g)->GetResourceAllocationInfo1(mask, 1, d + i, nullptr);
   });
 }
 
@@ -387,8 +453,8 @@ HRESULT VDevice::CreateProtectedResourceSession1(const D3D12_PROTECTED_RESOURCE_
 // ---- ID3D12Device8 --------------------------------------------------------
 D3D12_RESOURCE_ALLOCATION_INFO VDevice::GetResourceAllocationInfo2(UINT mask, UINT n, const D3D12_RESOURCE_DESC1* d,
                                                                    D3D12_RESOURCE_ALLOCATION_INFO1* info) {
-  return max_alloc_info(n_, info, n, [&](int g, D3D12_RESOURCE_ALLOCATION_INFO1* i) {
-    return dv<ID3D12Device8>(8, g)->GetResourceAllocationInfo2(mask, n, d, i);
+  return allocation_layout(n_, n, d, info, [&](int g, UINT i) {
+    return dv<ID3D12Device8>(8, g)->GetResourceAllocationInfo2(mask, 1, d + i, nullptr);
   });
 }
 
@@ -497,8 +563,9 @@ void VDevice::CreateSampler2(const D3D12_SAMPLER_DESC2* d, D3D12_CPU_DESCRIPTOR_
 D3D12_RESOURCE_ALLOCATION_INFO VDevice::GetResourceAllocationInfo3(UINT mask, UINT n, const D3D12_RESOURCE_DESC1* d,
                                                                    const UINT32* nf, const DXGI_FORMAT* const* fmts,
                                                                    D3D12_RESOURCE_ALLOCATION_INFO1* info) {
-  return max_alloc_info(n_, info, n, [&](int g, D3D12_RESOURCE_ALLOCATION_INFO1* i) {
-    return dv<ID3D12Device12>(12, g)->GetResourceAllocationInfo3(mask, n, d, nf, fmts, i);
+  return allocation_layout(n_, n, d, info, [&](int g, UINT i) {
+    return dv<ID3D12Device12>(12, g)->GetResourceAllocationInfo3(mask, 1, d + i, nf ? nf + i : nullptr,
+                                                                fmts ? fmts + i : nullptr, nullptr);
   });
 }
 

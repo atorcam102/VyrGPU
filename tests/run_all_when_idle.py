@@ -10,14 +10,10 @@ import subprocess
 import sys
 import time
 
+from d3d12_checks import gpu_utilization
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "build", "bin")
-
-
-def utilisation():
-    out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
-                         capture_output=True, text=True).stdout
-    return [int(x) for x in out.split() if x.strip().isdigit()]
 
 
 def step(name, cmd):
@@ -25,7 +21,8 @@ def step(name, cmd):
     t = time.time()
     r = subprocess.run(cmd, cwd=ROOT)
     print("##### %s finished with exit code %d in %.0f s" % (name, r.returncode, time.time() - t), flush=True)
-    return r.returncode
+    if r.returncode:
+        raise SystemExit(r.returncode)
 
 
 def main():
@@ -36,7 +33,7 @@ def main():
     t0 = time.time()
     idle_since = None
     while True:
-        u = utilisation()
+        u = gpu_utilization()
         busy = any(x > 15 for x in u)
         now = time.time()
         if busy:

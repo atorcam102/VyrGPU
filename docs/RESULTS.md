@@ -125,6 +125,32 @@ Conclusions from v2:
 
 ## 4. Transparent virtual GPU (`layer/`, `tests/run_layer_bench.py`)
 
+**Pending hardware verification.** The measurements below predate the D3D12
+queue and readback changes. The optional queue checks submit 65 command
+lists together, wait for any and all fences, capture a separate readback
+and resolve the draw's input assembly statistics after presentation.
+With at least four frames the checks also read adjacent results from
+three post-bootstrap frames through partial and full mappings.
+They check device identity, back-buffer identity after a rejected
+resize and successful resizing once the buffer is released.
+They use overlapping placed buffers for the frame constants and compare
+the allocation layout with and without per-resource offsets. The runner
+checks the BMP headers and compares the image bytes with the swap-chain
+buffer and the native image. This mode adds synchronous captures and is
+for correctness only. The layer can save 8-bit RGBA, BGRA and BGRX images.
+Other formats are reported as unsupported for capture.
+
+```powershell
+py -3 tests/run_layer_bench.py --load 0 --frames 240 --capture 201 --patterns "1;0,1" `
+    --app-args=--queue-checks --out build/queues.json
+```
+
+The D3D12 runners now fail on missing captures or failed processes.
+Queue-check mode retains a separate `*_presented.bmp` per layer configuration.
+The Microsoft sample runner requires all samples and compares captures
+across the three virtual configurations. Native samples have no layer
+capture. Neither suite has been run for this change.
+
 Unmodified plain-D3D12 test program (`dx12_spin`), 240 frames, the app's own
 capture of frame 201 (`layer_correctness_smoke.json`):
 

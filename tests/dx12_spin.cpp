@@ -10,7 +10,10 @@
 // pixel by pixel.
 //
 // Usage: dx12_spin [--frames N] [--capture F] [--load ITER] [--instances N]
-//                  [--latency L] [--out file.bmp] [--hidden] [--modern]
+//                  [--latency L] [--out file.bmp] [--hidden] [--modern] [--queue-checks]
+//
+// --queue-checks verifies swap-chain resize, a batch larger than 64 command
+// lists, multiple fence waits, an isolated copy and post-present queries.
 //
 // --modern uses the newer API surface instead of the D3D12 1.0 calls:
 // ID3D12Device2::CreatePipelineState (pipeline state stream),
@@ -80,9 +83,57 @@ static void rotation(float a, float* m) {
   for (int i = 0; i < 16; ++i) m[i] = r[i];
 }
 
+static void check_queue(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* src,
+                        ID3D12Resource* dst, HANDLE event) {
+  auto require = [](bool ok, const char* message) {
+    if (!ok) {
+      std::fprintf(stderr, "Queue check failed: %s\n", message);
+      std::exit(1);
+    }
+  };
+  constexpr UINT count = 65;
+  ComPtr<ID3D12CommandAllocator> allocator;
+  CHECK(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+  ComPtr<ID3D12GraphicsCommandList> recorded[count];
+  ID3D12CommandList* batch[count];
+  for (UINT i = 0; i < count; ++i) {
+    CHECK(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+                                    IID_PPV_ARGS(&recorded[i])));
+    recorded[i]->CopyBufferRegion(dst, i * sizeof(UINT), src, i * sizeof(UINT), sizeof(UINT));
+    CHECK(recorded[i]->Close());
+    batch[i] = recorded[i].Get();
+  }
+  ComPtr<ID3D12Device1> device1;
+  CHECK(device->QueryInterface(IID_PPV_ARGS(&device1)));
+  ComPtr<ID3D12Fence> a, b;
+  CHECK(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&a)));
+  CHECK(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&b)));
+  ID3D12Fence* fences[] = {a.Get(), b.Get()};
+  UINT64 values[] = {1, 2};
+  CHECK(device1->SetEventOnMultipleFenceCompletion(fences, values, 2, D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY, event));
+  require(WaitForSingleObject(event, 0) == WAIT_TIMEOUT, "neither fence was signaled");
+  queue->ExecuteCommandLists(count, batch);
+  CHECK(queue->Signal(b.Get(), values[1]));
+  require(WaitForSingleObject(event, 10000) == WAIT_OBJECT_0, "wait-any on second fence");
+  CHECK(device1->SetEventOnMultipleFenceCompletion(fences, values, 2, D3D12_MULTIPLE_FENCE_WAIT_FLAG_ALL, event));
+  require(WaitForSingleObject(event, 0) == WAIT_TIMEOUT, "wait-all completed with a pending fence");
+  CHECK(queue->Signal(a.Get(), values[0]));
+  require(WaitForSingleObject(event, 10000) == WAIT_OBJECT_0, "wait-all");
+  CHECK(device->GetDeviceRemovedReason());
+  D3D12_RANGE read{0, sizeof(UINT) * count}, none{0, 0};
+  void* mapped = nullptr;
+  CHECK(dst->Map(0, &read, &mapped));
+  const auto* data = static_cast<const UINT*>(mapped);
+  // The first row of the staging texture is known, including the last copy.
+  for (UINT i = 0; i < count; ++i)
+    require(data[i] == ((i / 32) & 1 ? 0xFF20A0F0u : 0xFFF0F0F0u), "incomplete command list batch");
+  dst->Unmap(0, &none);
+  std::printf("Queue batch and fence checks passed\n");
+}
+
 int main(int argc, char** argv) {
   UINT frames = 600, capture = 300, load = 0, instances = 1, latency = 3, W = 1280, H = 720;
-  bool hidden = false, modern = false, device_factory = false;
+  bool hidden = false, modern = false, device_factory = false, queue_checks = false;
   std::string out = "dx12_spin_capture.bmp";
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -96,6 +147,7 @@ int main(int argc, char** argv) {
     else if (a == "--hidden") hidden = true;
     else if (a == "--modern") modern = true;
     else if (a == "--device-factory") device_factory = true;
+    else if (a == "--queue-checks") queue_checks = true;
   }
   const UINT kFrames = latency;  // frames in flight == back buffers
 
@@ -161,9 +213,41 @@ int main(int argc, char** argv) {
   sd.SampleDesc.Count = 1;
   ComPtr<IDXGISwapChain1> sc1;
   CHECK(factory->CreateSwapChainForHwnd(queue.Get(), hwnd, &sd, nullptr, nullptr, &sc1));
-  factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+  CHECK(factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER));
   ComPtr<IDXGISwapChain3> swap;
   CHECK(sc1.As(&swap));
+  if (queue_checks) {
+    ComPtr<ID3D12Device> parent;
+    CHECK(swap->GetDevice(IID_PPV_ARGS(&parent)));
+    auto same_object = [](IUnknown* a, IUnknown* b) {
+      ComPtr<IUnknown> expected, actual;
+      CHECK(a->QueryInterface(IID_PPV_ARGS(&expected)));
+      CHECK(b->QueryInterface(IID_PPV_ARGS(&actual)));
+      return expected.Get() == actual.Get();
+    };
+    if (!same_object(device.Get(), parent.Get())) {
+      std::fprintf(stderr, "Swap chain returned a different device\n");
+      return 1;
+    }
+    {
+      ComPtr<ID3D12Resource> held, again;
+      CHECK(swap->GetBuffer(0, IID_PPV_ARGS(&held)));
+      // The failed resize must leave the existing back buffer usable.
+      HRESULT hr = swap->ResizeBuffers(0, W + 16, H, DXGI_FORMAT_UNKNOWN, sd.Flags);
+      if (hr != DXGI_ERROR_INVALID_CALL) {
+        std::fprintf(stderr, "Unexpected resize result with a live back buffer: 0x%08lx\n", (unsigned long)hr);
+        return 1;
+      }
+      CHECK(swap->GetBuffer(0, IID_PPV_ARGS(&again)));
+      if (!same_object(held.Get(), again.Get())) {
+        std::fprintf(stderr, "Back buffer changed after a failed resize\n");
+        return 1;
+      }
+    }
+    CHECK(swap->ResizeBuffers(0, W + 16, H, DXGI_FORMAT_UNKNOWN, sd.Flags));
+    CHECK(swap->ResizeBuffers(0, W, H, DXGI_FORMAT_UNKNOWN, sd.Flags));
+    std::printf("Swap chain resize checks passed\n");
+  }
 
   // ---- descriptor heaps / render targets ----
   D3D12_DESCRIPTOR_HEAP_DESC rh{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kFrames, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
@@ -390,12 +474,49 @@ int main(int argc, char** argv) {
   device->CreateShaderResourceView(tex.Get(), &srv, srv_heap->GetCPUDescriptorHandleForHeapStart());
 
   // ---- persistently mapped per-frame constant buffers ----
-  auto cbd = bufdesc(sizeof(FrameCB) * kFrames);
-  ComPtr<ID3D12Resource> cb;
-  CHECK(device->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &cbd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                        IID_PPV_ARGS(&cb)));
-  FrameCB* cbp = nullptr;
-  CHECK(cb->Map(0, &none, reinterpret_cast<void**>(&cbp)));
+  constexpr UINT64 page = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+  const UINT64 cb_offset = queue_checks ? 2 * page : 0;
+  auto cbd = bufdesc(cb_offset + sizeof(FrameCB) * kFrames);
+  ComPtr<ID3D12Heap> cb_heap;
+  ComPtr<ID3D12Resource> cb, overlap;
+  if (queue_checks) {
+    // Drop a same-base alias, then leave a smaller overlapping buffer live.
+    // The address used by the draw belongs only to the original buffer.
+    D3D12_RESOURCE_DESC descs[] = {cbd, bufdesc(256)};
+    auto info = device->GetResourceAllocationInfo(0, 2, descs);
+    ComPtr<ID3D12Device4> d4;
+    CHECK(device.As(&d4));
+    D3D12_RESOURCE_ALLOCATION_INFO1 offsets[2]{};
+    auto detail = d4->GetResourceAllocationInfo1(0, 2, descs, offsets);
+    if (info.SizeInBytes == UINT64_MAX || info.SizeInBytes != detail.SizeInBytes ||
+        info.Alignment != detail.Alignment || !offsets[1].Alignment || offsets[0].Offset ||
+        offsets[0].SizeInBytes < cbd.Width || offsets[1].Offset < offsets[0].SizeInBytes ||
+        offsets[1].Offset % offsets[1].Alignment || offsets[1].Offset > info.SizeInBytes ||
+        offsets[1].SizeInBytes > info.SizeInBytes - offsets[1].Offset) CHECK(E_FAIL);
+    D3D12_HEAP_DESC hd{};
+    hd.SizeInBytes = info.SizeInBytes;
+    hd.Properties = up;
+    hd.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+    CHECK(device->CreateHeap(&hd, IID_PPV_ARGS(&cb_heap)));
+    auto place = [&](UINT64 offset, const D3D12_RESOURCE_DESC& desc, ComPtr<ID3D12Resource>& out) {
+      CHECK(device->CreatePlacedResource(cb_heap.Get(), offset, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                         nullptr, IID_PPV_ARGS(&out)));
+    };
+    place(0, cbd, cb);
+    place(0, descs[1], overlap);
+    overlap.Reset();
+    place(page, descs[1], overlap);
+    D3D12_RESOURCE_BARRIER activate{};
+    activate.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+    activate.Aliasing.pResourceAfter = cb.Get();
+    list->ResourceBarrier(1, &activate);
+  } else {
+    CHECK(device->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &cbd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                          IID_PPV_ARGS(&cb)));
+  }
+  void* cb_base = nullptr;
+  CHECK(cb->Map(0, &none, &cb_base));
+  auto* cbp = reinterpret_cast<FrameCB*>(static_cast<BYTE*>(cb_base) + cb_offset);
 
   // ---- readback for capture ----
   D3D12_RESOURCE_DESC bbd = rts[0]->GetDesc();
@@ -407,20 +528,44 @@ int main(int argc, char** argv) {
   ComPtr<ID3D12Resource> readback;
   CHECK(device->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &rbd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                         IID_PPV_ARGS(&readback)));
+  ComPtr<ID3D12QueryHeap> queries;
+  ComPtr<ID3D12Resource> query_result;
+  using PipelineStats = D3D12_QUERY_DATA_PIPELINE_STATISTICS;
+  constexpr SIZE_T stride = sizeof(PipelineStats);
+  if (queue_checks) {
+    D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS, 4, 0};
+    CHECK(device->CreateQueryHeap(&desc, IID_PPV_ARGS(&queries)));
+    auto query_desc = bufdesc(4 * stride);
+    CHECK(device->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &query_desc, D3D12_RESOURCE_STATE_COPY_DEST,
+                                          nullptr, IID_PPV_ARGS(&query_result)));
+  }
 
   // ---- sync ----
   ComPtr<ID3D12Fence> fence;
   CHECK(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
   HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  if (!ev) CHECK(HRESULT_FROM_WIN32(GetLastError()));
+  auto wait_frame = [&](UINT64 value) {
+    UINT64 done = fence->GetCompletedValue();
+    if (done == UINT64_MAX) CHECK(device->GetDeviceRemovedReason());
+    if (done >= value) return;
+    CHECK(fence->SetEventOnCompletion(value, ev));
+    DWORD status = WaitForSingleObject(ev, queue_checks ? 30000 : INFINITE);
+    if (status == WAIT_FAILED) CHECK(HRESULT_FROM_WIN32(GetLastError()));
+    if (status != WAIT_OBJECT_0) CHECK(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    done = fence->GetCompletedValue();
+    if (done == UINT64_MAX) CHECK(device->GetDeviceRemovedReason());
+    if (done < value) CHECK(E_FAIL);
+  };
   std::vector<UINT64> fv(kFrames, 0);
   UINT64 next = 1;
   CHECK(list->Close());
   ID3D12CommandList* lists[] = {list.Get()};
   queue->ExecuteCommandLists(1, lists);
   CHECK(queue->Signal(fence.Get(), next));
-  CHECK(fence->SetEventOnCompletion(next, ev));
-  WaitForSingleObject(ev, INFINITE);
+  wait_frame(next);
   ++next;
+  if (queue_checks) check_queue(device.Get(), queue.Get(), tex_up.Get(), readback.Get(), ev);
 
   D3D12_VIEWPORT vp{0, 0, float(W), float(H), 0, 1};
   D3D12_RECT sr{0, 0, LONG(W), LONG(H)};
@@ -435,10 +580,7 @@ int main(int argc, char** argv) {
     }
     if (f == 30) tw = std::chrono::steady_clock::now();  // skip warm-up frames for timing
     UINT bi = swap->GetCurrentBackBufferIndex();
-    if (fence->GetCompletedValue() < fv[bi]) {
-      CHECK(fence->SetEventOnCompletion(fv[bi], ev));
-      WaitForSingleObject(ev, INFINITE);
-    }
+    wait_frame(fv[bi]);
     FrameCB& c = cbp[bi];
     rotation(float(f) * 0.02f, c.mvp);
     c.tint[0] = 0.6f + 0.4f * std::sin(f * 0.05f);
@@ -448,10 +590,17 @@ int main(int argc, char** argv) {
     c.load = load;
     CHECK(allocs[bi]->Reset());
     CHECK(list->Reset(allocs[bi].Get(), pso.Get()));
+    const bool cap = f == capture;
+    // Frame zero is mirrored during bootstrap. The next three frames can
+    // have different producers for neighboring slots in one CPU mapping.
+    const bool early = f >= 1 && f <= 3;
+    const bool sample = queue_checks && (cap || early);
+    const UINT slot = early ? f - 1 : 3;
+    if (sample) list->BeginQuery(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, slot);
     list->SetGraphicsRootSignature(root.Get());
     ID3D12DescriptorHeap* heaps[] = {srv_heap.Get()};
     list->SetDescriptorHeaps(1, heaps);
-    list->SetGraphicsRootConstantBufferView(0, cb->GetGPUVirtualAddress() + bi * sizeof(FrameCB));
+    list->SetGraphicsRootConstantBufferView(0, cb->GetGPUVirtualAddress() + cb_offset + bi * sizeof(FrameCB));
     list->SetGraphicsRootDescriptorTable(1, srv_heap->GetGPUDescriptorHandleForHeapStart());
     list->RSSetViewports(1, &vp);
     list->RSSetScissorRects(1, &sr);
@@ -475,9 +624,19 @@ int main(int argc, char** argv) {
     list->IASetVertexBuffers(0, 1, &vbv);
     list->DrawInstanced(6, instances, 0, 0);
     if (modern) list4->EndRenderPass();
-    bool cap = f == capture;
+    if (sample) list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, slot);
     if (cap) {
-      transition(rts[bi].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+      if (queue_checks) {
+        // A separate data-only submission has to read from the same GPU
+        // as the draw. Leave all back buffers in PRESENT between batches.
+        transition(rts[bi].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+        CHECK(list->Close());
+        queue->ExecuteCommandLists(1, lists);
+        CHECK(list->Reset(allocs[bi].Get(), nullptr));
+        transition(rts[bi].Get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
+      } else {
+        transition(rts[bi].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+      }
       D3D12_TEXTURE_COPY_LOCATION cd{readback.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
       cd.PlacedFootprint = cfp;
       D3D12_TEXTURE_COPY_LOCATION cs{rts[bi].Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
@@ -490,11 +649,52 @@ int main(int argc, char** argv) {
     CHECK(list->Close());
     queue->ExecuteCommandLists(1, lists);
     CHECK(swap->Present(0, 0));
+    if (sample) {
+      // With the 0,1 pattern the next frame is assigned to another GPU.
+      // Only the GPU that executed the draw has a valid query in this slot.
+      CHECK(list->Reset(allocs[bi].Get(), nullptr));
+      list->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, slot, 1,
+                             query_result.Get(), slot * stride);
+      CHECK(list->Close());
+      queue->ExecuteCommandLists(1, lists);
+    }
     fv[bi] = next;
     CHECK(queue->Signal(fence.Get(), next++));
+    if (cap || (queue_checks && f == 3)) wait_frame(fv[bi]);
+    if (queue_checks && f == 3) {
+      // Map returns the buffer base even when the requested range begins
+      // inside a record. Read only fields fully inside the specified range.
+      for (SIZE_T skip : {sizeof(UINT64), SIZE_T(0)}) {
+        D3D12_RANGE qr{skip, skip ? 2 * stride + sizeof(UINT64) : 3 * stride};
+        void* mapped = nullptr;
+        CHECK(query_result->Map(0, &qr, &mapped));
+        auto* stats = static_cast<const PipelineStats*>(mapped);
+        bool ok = true;
+        for (UINT i = 0; i < 3; ++i) {
+          if (!skip || i > 0) ok &= stats[i].IAVertices == UINT64(instances) * 6;
+          if (!skip || i < 2) ok &= stats[i].IAPrimitives == UINT64(instances) * 2;
+        }
+        query_result->Unmap(0, &none);
+        if (!ok) {
+          std::fprintf(stderr, "Invalid statistics across adjacent readback ranges\n");
+          return 1;
+        }
+      }
+      std::printf("Split readback ranges passed\n");
+    }
     if (cap) {
-      CHECK(fence->SetEventOnCompletion(fv[bi], ev));
-      WaitForSingleObject(ev, INFINITE);
+      if (queue_checks) {
+        D3D12_RANGE qr{slot * stride, (slot + 1) * stride};
+        void* mapped = nullptr;
+        CHECK(query_result->Map(0, &qr, &mapped));
+        auto stats = static_cast<const PipelineStats*>(mapped)[slot];
+        query_result->Unmap(0, &none);
+        if (stats.IAVertices != UINT64(instances) * 6 || stats.IAPrimitives != UINT64(instances) * 2) {
+          std::fprintf(stderr, "Unexpected input assembly statistics after Present\n");
+          return 1;
+        }
+        std::printf("Post-present query readback passed\n");
+      }
       BYTE* m = nullptr;
       D3D12_RANGE r{0, SIZE_T(ctotal)};
       CHECK(readback->Map(0, &r, reinterpret_cast<void**>(&m)));
@@ -510,26 +710,27 @@ int main(int argc, char** argv) {
       D3D12_RANGE wr{0, 0};
       readback->Unmap(0, &wr);
       FILE* fo = fopen(out.c_str(), "wb");
-      if (fo) {
-        BITMAPFILEHEADER bh{0x4D42, DWORD(54 + img.size()), 0, 0, 54};
-        BITMAPINFOHEADER bi2{40, LONG(W), LONG(H), 1, 32, BI_RGB, DWORD(img.size()), 0, 0, 0, 0};
-        fwrite(&bh, sizeof(bh), 1, fo);
-        fwrite(&bi2, sizeof(bi2), 1, fo);
-        fwrite(img.data(), 1, img.size(), fo);
-        fclose(fo);
+      BITMAPFILEHEADER bh{0x4D42, DWORD(54 + img.size()), 0, 0, 54};
+      BITMAPINFOHEADER bi2{40, LONG(W), LONG(H), 1, 32, BI_RGB, DWORD(img.size()), 0, 0, 0, 0};
+      bool written = fo && fwrite(&bh, sizeof(bh), 1, fo) == 1 && fwrite(&bi2, sizeof(bi2), 1, fo) == 1 &&
+                     fwrite(img.data(), 1, img.size(), fo) == img.size();
+      if (fo && fclose(fo) != 0) written = false;
+      if (!written) {
+        std::fprintf(stderr, "Could not save capture to %s\n", out.c_str());
+        std::exit(1);
       }
       std::printf("Captured frame %u -> %s  (image hash %016llx)\n", f, out.c_str(), sum);
       captured = true;
     }
   }
   CHECK(queue->Signal(fence.Get(), next));
-  CHECK(fence->SetEventOnCompletion(next, ev));
-  WaitForSingleObject(ev, INFINITE);
+  wait_frame(next);
   auto t1 = std::chrono::steady_clock::now();
   double secs = std::chrono::duration<double>(t1 - tw).count();
   UINT timed = frames > 30 ? frames - 30 : frames;
   std::printf("Rendered %u frames, %.1f fps (%.3f ms/frame) excluding 30 warm-up frames%s\n", frames, timed / secs,
               1e3 * secs / timed, captured ? "" : " [no capture]");
+  CloseHandle(ev);
   DestroyWindow(hwnd);
   return 0;
 }

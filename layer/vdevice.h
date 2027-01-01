@@ -82,7 +82,7 @@ class VResource : public VChild<ID3D12Resource2> {
  public:
   VResource(VDevice* d, const D3D12_RESOURCE_DESC& desc, const D3D12_HEAP_PROPERTIES& hp, D3D12_HEAP_FLAGS hf);
   ~VResource() override;
-  void finish_init();  // registers VA, maps CPU-visible memory
+  HRESULT finish_init();  // registers VA, maps CPU-visible memory
 
   HRESULT STDMETHODCALLTYPE Map(UINT sub, const D3D12_RANGE* read, void** data) override;
   void STDMETHODCALLTYPE Unmap(UINT sub, const D3D12_RANGE* written) override;
@@ -105,14 +105,25 @@ class VResource : public VChild<ID3D12Resource2> {
   void* mapped_[kMaxGpus] = {};
   uint8_t* shadow_ = nullptr;
   size_t shadow_size_ = 0;
-  std::atomic<int> last_writer_{-1};
+  std::mutex shadow_mu_;
+  // Only store boundaries where the writer changes. Before the first
+  // boundary the source is GPU0. Protected by shadow_mu_.
+  std::map<UINT64, int> readback_owners_;
+  struct WriteRange {
+    UINT64 offset, bytes;
+    UINT64 row_pitch = 0, slice_pitch = 0;
+    UINT rows = 1, slices = 1;
+    bool fits(UINT64 capacity) const;
+  };
+  HRESULT mark_readback(const WriteRange& range, int gpu);
   bool swapchain_buffer_ = false;
+  bool has_backbuffer_clients() const { return ref_.load() > 1; }  // one reference belongs to the swap chain
   // Real swap chain buffer when GPU0 renders into a VyrGPU-owned offscreen
   // copy (parallel presentation path); null when r[0] is the real buffer.
   ComPtr<ID3D12Resource> real_bb_;
 
   // Copies dirty shadow pages (write watch) to every physical copy.
-  uint64_t sync_upload();
+  HRESULT sync_upload(uint64_t& bytes);
 
  protected:
   IUnknown* runtime_delegate() override { return r[0].Get(); }
@@ -208,6 +219,8 @@ class VQueryHeap : public VChild<ID3D12QueryHeap> {
  public:
   using VChild::VChild;
   ComPtr<ID3D12QueryHeap> q[kMaxGpus];
+  // GPUs that received the latest submitted EndQuery for each index.
+  std::vector<uint32_t> submitted_on;
 
  protected:
   IUnknown* runtime_delegate() override { return q[0].Get(); }
@@ -260,10 +273,8 @@ class VQueue : public VChild<ID3D12CommandQueue> {
   // Presentation support (set when a swap chain is created on this queue).
   ComPtr<ID3D12CommandQueue> present_q;  // direct queue on GPU0 owning the real swap chain
   bool separate_present = false;          // present_q != q[0]: GPU0 renders offscreen
-  ComPtr<ID3D12Fence> progress[kMaxGpus];  // per GPU, signalled on q[g]
-  UINT64 progress_v[kMaxGpus] = {};
-  ComPtr<ID3D12Fence> present_progress;  // on present_q
-  UINT64 present_progress_v = 0;
+  ComPtr<ID3D12Fence> progress;  // GPU0 render queue -> dedicated present queue
+  UINT64 progress_v = 0;
   std::mutex mu;
 
   // Per-GPU frame timing for adaptive AFR: a timestamp before the frame's
@@ -296,10 +307,11 @@ class VQueue : public VChild<ID3D12CommandQueue> {
   std::vector<ReplaySlot> replay_pool[kMaxGpus];
   ComPtr<ID3D12Fence> replay_fence[kMaxGpus];
   UINT64 replay_v[kMaxGpus] = {};
-  std::mutex replay_mu;
-  void replay_data(int g, UINT n, ID3D12CommandList* const* lists);
-  bool timers_ready = false;
-  std::mutex timer_mu;
+  // ExecuteCommandLists has no error return. A partial submission must
+  // prevent subsequent fence signals from reporting success on this queue.
+  HRESULT submission_error = S_OK;  // protected by mu
+  HRESULT replay_data(int g, UINT n, ID3D12CommandList* const* lists);
+  bool timers_ready = false;  // timer operations run under mu
   void timer_begin(int g);
   void timer_end(int g);
   void timer_poll();
@@ -321,7 +333,8 @@ class VQueue : public VChild<ID3D12CommandQueue> {
   HRESULT STDMETHODCALLTYPE GetClockCalibration(UINT64* g, UINT64* c) override { return q[0]->GetClockCalibration(g, c); }
   D3D12_COMMAND_QUEUE_DESC STDMETHODCALLTYPE GetDesc() override { return desc_; }
 
-  void enable_presentation();
+  HRESULT enable_presentation();
+  HRESULT order_present();  // caller holds mu
 
  protected:
   IUnknown* runtime_delegate() override { return q[0].Get(); }
@@ -349,6 +362,7 @@ class VDevice : public VBase<ID3D12Device14> {
   // ---- translation ------------------------------------------------------
   void register_va(VResource* r);
   void unregister_va(VResource* r);
+  HRESULT mark_address_writer(D3D12_GPU_VIRTUAL_ADDRESS va0, int writer);
   D3D12_GPU_VIRTUAL_ADDRESS xlate_va(D3D12_GPU_VIRTUAL_ADDRESS va0, int g);
   void register_heap(VDescHeap* h);
   void unregister_heap(VDescHeap* h);
@@ -358,11 +372,12 @@ class VDevice : public VBase<ID3D12Device14> {
   // ---- upload shadows -----------------------------------------------------
   void register_upload(VResource* r);
   void unregister_upload(VResource* r);
-  void sync_uploads();
+  HRESULT sync_uploads();
 
   // ---- frame scheduling ---------------------------------------------------
   // Bitmask of physical GPUs that execute the next submission.
   uint32_t targets();
+  HRESULT route_queries(UINT count, ID3D12CommandList* const* lists, bool readback_only, uint32_t& mask);
   uint32_t all_gpus() const { return (1u << n_) - 1; }
   int frame_gpu();
   void advance_frame(int gpu_used);
@@ -371,6 +386,7 @@ class VDevice : public VBase<ID3D12Device14> {
   // Timestamps cost two extra submissions per frame: after warm-up only one
   // frame in eight is timed.
   bool timing_wanted() const {
+    std::lock_guard lk(afr_mu_);
     for (int i = 0; i < n_; ++i)
       if (samples_[i] < 4) return true;
     return frame_ % 8 == 0;
@@ -509,7 +525,7 @@ class VDevice : public VBase<ID3D12Device14> {
   void report_removal(const char* where);
 
   // Creates the GPU-g copy of a swap chain back buffer (GPU0 uses the real one).
-  VResource* wrap_backbuffer(ComPtr<ID3D12Resource> real, bool offscreen_gpu0);
+  HRESULT wrap_backbuffer(ComPtr<ID3D12Resource> real, bool offscreen_gpu0, VResource** out);
 
  protected:
   IUnknown* runtime_delegate() override { return dev_[0].Get(); }
@@ -521,14 +537,19 @@ class VDevice : public VBase<ID3D12Device14> {
   std::vector<ComPtr<ID3D12Device>> dev_;
   ComPtr<IUnknown> ver_[15][kMaxGpus];
   std::shared_mutex va_mu_, heap_mu_;
-  std::map<UINT64, VResource*> va_map_;
+  std::multimap<UINT64, VResource*> va_map_;
+  UINT64 largest_buffer_ = 0;
+  template <class Visit>
+  void visit_address(D3D12_GPU_VIRTUAL_ADDRESS va0, Visit visit);
   std::map<SIZE_T, VDescHeap*> cpu_map_;
   std::map<UINT64, VDescHeap*> gpu_map_;
   std::mutex upload_mu_;
+  std::mutex query_mu_;
   std::unordered_set<VResource*> uploads_;
   std::atomic<uint64_t> frame_{0};
   std::atomic<bool> presented_once_{false};
-  // adaptive AFR state
+  // A device can have multiple queues, each with its own submission lock.
+  mutable std::mutex afr_mu_;
   double cost_[kMaxGpus] = {};
   int samples_[kMaxGpus] = {};
   double acc_[kMaxGpus] = {};

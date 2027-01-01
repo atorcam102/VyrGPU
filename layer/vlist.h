@@ -20,7 +20,20 @@ class VList : public VChild<ID3D12GraphicsCommandList10> {
   template <class T>
   T* lv(int v, int g) const { return static_cast<T*>(lv_[v][g].Get()); }
   D3D12_COMMAND_LIST_TYPE type_;
-  std::vector<VResource*> readback_writes;  // resources whose CPU copy depends on the executing GPU
+  struct ReadbackWrite {
+    VResource* resource;
+    VResource::WriteRange range;
+  };
+  std::vector<ReadbackWrite> readback_writes;
+  std::vector<D3D12_GPU_VIRTUAL_ADDRESS> immediate_writes;
+  struct QueryUse {
+    VQueryHeap* heap;
+    UINT first, count;
+    bool resolve;
+  };
+  std::vector<QueryUse> queries_;
+  HRESULT recording_error_ = S_OK;
+  void track_query(VQueryHeap* heap, UINT first, UINT count, bool resolve);
   // Set by any command that renders, computes, clears or resolves. A list
   // without such work only moves data (texture/buffer uploads, copies,
   // barriers) and is executed on every GPU in AFR: the data it writes is
@@ -32,7 +45,7 @@ class VList : public VChild<ID3D12GraphicsCommandList10> {
   // other GPUs replay them, so data the application uploads in that frame
   // (vertex buffers, texture atlases) also reaches the GPUs that render later
   // frames. Draws and dispatches are never replayed.
-  std::vector<std::function<void(ID3D12GraphicsCommandList*)>> replay_[kMaxGpus];
+  std::vector<std::function<HRESULT(ID3D12GraphicsCommandList*)>> replay_[kMaxGpus];
   bool replay_wanted() const { return config().mode == Mode::AFR && dev_->n() > 1; }
 
   D3D12_COMMAND_LIST_TYPE STDMETHODCALLTYPE GetType() override { return type_; }
@@ -134,7 +147,11 @@ class VList : public VChild<ID3D12GraphicsCommandList10> {
   IUnknown* runtime_delegate() override { return l[0].Get(); }
   bool supports(REFIID riid) override;
   void on_name() override;
-  void note_readback(ID3D12Resource* r);
+  void note_readback(ID3D12Resource* r, VResource::WriteRange range);
+  void note_texture_readback(const D3D12_TEXTURE_COPY_LOCATION& dst, UINT x, UINT y, UINT z,
+                             const D3D12_TEXTURE_COPY_LOCATION& src, const D3D12_BOX* box);
+  void atomic_copy(bool wide, ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff,
+                   UINT n, ID3D12Resource* const* deps, const D3D12_SUBRESOURCE_RANGE_UINT64* ranges);
 };
 
 }  // namespace vyrl
