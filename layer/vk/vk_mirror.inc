@@ -14400,20 +14400,7 @@ extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkFreeMemory(VkDevice device, VkDevice
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkMapMemory(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, VkMemoryMapFlags flags, void** ppData);
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkUnmapMemory(VkDevice device, VkDeviceMemory memory);
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkFlushMappedMemoryRanges(VkDevice device, uint32_t memoryRangeCount, const VkMappedMemoryRange* pMemoryRanges);
-extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkInvalidateMappedMemoryRanges(VkDevice device, uint32_t memoryRangeCount, const VkMappedMemoryRange* pMemoryRanges) {
-  Dev* d = dev_of(device);
-  if (!d) return reinterpret_cast<PFN_vkInvalidateMappedMemoryRanges>(g_fallback[10])(device, memoryRangeCount, pMemoryRanges);
-  VkResult r = d->fn[0].vkInvalidateMappedMemoryRanges(device, memoryRangeCount, pMemoryRanges);
-  if (r < 0 || !d->mirror) return r;
-  ArenaScope as;
-  for (int g = 1; g < d->n; ++g) {
-    Ctx c{d, g, &arena()};
-    VkResult rg = d->fn[g].vkInvalidateMappedMemoryRanges(c.h(device), memoryRangeCount, x_VkMappedMemoryRange(c, pMemoryRanges, memoryRangeCount));
-    if (rg < 0) vlog("vkInvalidateMappedMemoryRanges failed on GPU%d: %d", g, rg);
-    if (rg != VK_SUCCESS) return rg;
-  }
-  return r;
-}
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkInvalidateMappedMemoryRanges(VkDevice device, uint32_t memoryRangeCount, const VkMappedMemoryRange* pMemoryRanges);
 extern "C" VKAPI_ATTR void VKAPI_CALL Vyr_vkGetBufferMemoryRequirements(VkDevice device, VkBuffer buffer, VkMemoryRequirements* pMemoryRequirements);
 extern "C" VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkBindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize memoryOffset) {
   Dev* d = dev_of(device);

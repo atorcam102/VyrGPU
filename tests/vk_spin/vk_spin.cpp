@@ -121,14 +121,27 @@ static uint32_t mem_type(uint32_t bits, VkMemoryPropertyFlags want) {
 struct Buffer {
   VkBuffer b;
   VkDeviceMemory m;
+  VkMemoryPropertyFlags properties;
 };
-static Buffer make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags flags) {
+static Buffer make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags flags,
+                          bool prefer_noncoherent = false) {
   Buffer o{};
   VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, size, usage, VK_SHARING_MODE_EXCLUSIVE};
   CHECK(vkCreateBuffer(g_dev, &ci, nullptr, &o.b));
   VkMemoryRequirements r;
   vkGetBufferMemoryRequirements(g_dev, o.b, &r);
   VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, r.size, mem_type(r.memoryTypeBits, flags)};
+  if (prefer_noncoherent) {
+    for (uint32_t i = 0; i < g_mem.memoryTypeCount; ++i) {
+      const auto props = g_mem.memoryTypes[i].propertyFlags;
+      if ((r.memoryTypeBits >> i & 1) && (props & flags) == flags &&
+          !(props & (VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD))) {
+        ai.memoryTypeIndex = i;
+        break;
+      }
+    }
+  }
+  o.properties = g_mem.memoryTypes[ai.memoryTypeIndex].propertyFlags;
   CHECK(vkAllocateMemory(g_dev, &ai, nullptr, &o.m));
   CHECK(vkBindBufferMemory(g_dev, o.b, o.m, 0));
   return o;
@@ -166,7 +179,7 @@ static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImage
 
 // Mix KHR and core calls so a signal sent to just one GPU cannot pass a
 // mirrored wait through the other entry point. Keep all waits bounded here.
-static void check_sync(VkQueue queue, uint32_t family, bool map2, bool copy2) {
+static void check_sync(VkQueue queue, uint32_t family, bool map2, bool copy2, VkDeviceSize atom) {
   auto require = [](bool ok, const char* what) {
     if (!ok) {
       fprintf(stderr, "Sync check failed: %s\n", what);
@@ -196,6 +209,8 @@ static void check_sync(VkQueue queue, uint32_t family, bool map2, bool copy2) {
   SYNC_FN(vkGetDeviceQueue2);
   SYNC_FN(vkQueueWaitIdle);
   SYNC_FN(vkGetFenceStatus);
+  SYNC_FN(vkFlushMappedMemoryRanges);
+  SYNC_FN(vkInvalidateMappedMemoryRanges);
   SYNC_FN(vkCreateEvent);
   SYNC_FN(vkDestroyEvent);
   SYNC_FN(vkSetEvent);
@@ -261,6 +276,24 @@ static void check_sync(VkQueue queue, uint32_t family, bool map2, bool copy2) {
     memcpy(mapped, expected, sizeof(expected));
     vkUnmapMemory(g_dev, src.m);
   }
+  // Map [1,6) inside a larger allocation. Only [2,3) and [4,6) take
+  // part in the transfer. The latter range ends at the mapping boundary.
+  const VkDeviceSize unit = atom < 4 ? 4 : atom;
+  constexpr auto visible = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+  Buffer upload = make_buffer(7 * unit, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, visible, true);
+  Buffer result = make_buffer(7 * unit, VK_BUFFER_USAGE_TRANSFER_DST_BIT, visible, true);
+  std::vector<uint8_t> pattern(size_t(3 * unit));
+  for (size_t i = 0; i < pattern.size(); ++i) pattern[i] = uint8_t(i * 7 + i / unit + 23);
+  CHECK(vkMapMemory(g_dev, upload.m, unit, 5 * unit, 0, &mapped));
+  auto* bytes = static_cast<uint8_t*>(mapped);
+  memcpy(bytes + unit, pattern.data(), size_t(unit));
+  memcpy(bytes + 3 * unit, pattern.data() + unit, size_t(2 * unit));
+  VkMappedMemoryRange ranges[] = {
+      {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, upload.m, 2 * unit, unit},
+      {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, upload.m, 4 * unit, VK_WHOLE_SIZE}};
+  CHECK(vkFlushMappedMemoryRanges(g_dev, 2, ranges));
+  vkUnmapMemory(g_dev, upload.m);
+
   VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr, 0, family};
   VkCommandPool pool;
   CHECK(vkCreateCommandPool(g_dev, &pci, nullptr, &pool));
@@ -270,6 +303,8 @@ static void check_sync(VkQueue queue, uint32_t family, bool map2, bool copy2) {
   CHECK(vkAllocateCommandBuffers(g_dev, &ai, &cmd));
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   CHECK(vkBeginCommandBuffer(cmd, &begin));
+  VkBufferCopy regions[] = {{2 * unit, 2 * unit, unit}, {4 * unit, 4 * unit, 2 * unit}};
+  vkCmdCopyBuffer(cmd, upload.b, result.b, 2, regions);
   if (copy2) {
     auto copy = reinterpret_cast<PFN_vkCmdCopyBuffer2KHR>(gdpa(g_dev, "vkCmdCopyBuffer2KHR"));
     require(copy != nullptr, "enabled KHR copy command");
@@ -314,13 +349,25 @@ static void check_sync(VkQueue queue, uint32_t family, bool map2, bool copy2) {
   CHECK(vkMapMemory(g_dev, dst.m, 8, sizeof(expected), 0, &mapped));
   require(memcmp(mapped, expected, sizeof(expected)) == 0, "partial mapping readback");
   vkUnmapMemory(g_dev, dst.m);
+  CHECK(vkMapMemory(g_dev, result.m, unit, 5 * unit, 0, &mapped));
+  for (auto& range : ranges) range.memory = result.m;
+  CHECK(vkInvalidateMappedMemoryRanges(g_dev, 2, ranges));
+  bytes = static_cast<uint8_t*>(mapped);
+  require(!memcmp(bytes + unit, pattern.data(), size_t(unit)), "explicit invalidation size");
+  require(!memcmp(bytes + 3 * unit, pattern.data() + unit, size_t(2 * unit)), "whole mapped tail");
+  vkUnmapMemory(g_dev, result.m);
+  auto memory_kind = [](const Buffer& b) {
+    return b.properties & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT ? "coherent" : "noncoherent";
+  };
+  printf("Mapped range checks passed (unit %llu, source %s, destination %s)\n",
+         (unsigned long long)unit, memory_kind(upload), memory_kind(result));
   require(vkGetEventStatus(g_dev, event) == VK_EVENT_SET, "KHR device event signal");
   require(vkGetEventStatus(g_dev, reset) == VK_EVENT_RESET, "KHR device event reset");
   CHECK(vkResetEvent(g_dev, event));
   require(vkGetEventStatus(g_dev, event) == VK_EVENT_RESET, "host event reset");
   vkFreeCommandBuffers(g_dev, pool, 1, &cmd);
   vkDestroyCommandPool(g_dev, pool, nullptr);
-  for (Buffer* b : {&src, &dst}) {
+  for (Buffer* b : {&src, &dst, &upload, &result}) {
     vkDestroyBuffer(g_dev, b->b, nullptr);
     vkFreeMemory(g_dev, b->m, nullptr);
   }
@@ -454,7 +501,7 @@ int main(int argc, char** argv) {
       fprintf(stderr, "Missing vkCmdPipelineBarrier2KHR\n");
       return 1;
     }
-    check_sync(q, qf, map2, copy2);
+    check_sync(q, qf, map2, copy2, props.limits.nonCoherentAtomSize);
     if (template_khr) {
       vkCreateDescriptorUpdateTemplate =
           reinterpret_cast<PFN_vkCreateDescriptorUpdateTemplateKHR>(gdpa(g_dev, "vkCreateDescriptorUpdateTemplateKHR"));

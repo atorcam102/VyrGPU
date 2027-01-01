@@ -105,8 +105,7 @@ struct Ctx {
 };
 
 struct MappedRange {
-  VkDeviceMemory mem0;
-  void* p0;
+  VkDeviceMemory memory[kMaxGpus];
   void* pg[kMaxGpus];
   VkDeviceSize offset, size;
   bool coherent;

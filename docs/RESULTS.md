@@ -456,12 +456,15 @@ queue matching and template layouts. The offscreen `vk_spin --sync` path
 requires `VK_KHR_timeline_semaphore` and `VK_KHR_synchronization2`. It
 exercises mixed KHR and core calls, events, partial mappings, descriptor
 pool reuse and a graphics pipeline batch. The output lists optional KHR
-mapping, copy and template paths. The runner checks the partial buffer
-readback and compares each member's final frame and ordered run hash with
-its own native rendering. Only pixel bytes contribute to frame hashes.
+mapping, copy and template paths. It also reports the memory types used
+for two disjoint flush and invalidate ranges in a partial map. This path
+prefers non-coherent host-visible memory and uses coherent memory where
+necessary. The runner checks the invalidated lengths and partial buffer
+contents, then compares each member's final frame and ordered run hash
+with its own native rendering. Only pixel bytes contribute to frame hashes.
 
-Windowed presentation and resize, sparse bindings, non-coherent memory
-and driver allocation or device-loss failures need separate verification.
+Windowed presentation and resize, sparse bindings, non-coherent memory on
+devices that expose it and driver failures still need hardware verification.
 There are no new performance measurements.
 
 ### 4b. Microsoft DirectX-Graphics-Samples, unmodified (`tests/run_ms_samples.py` → `ms_samples.json`)

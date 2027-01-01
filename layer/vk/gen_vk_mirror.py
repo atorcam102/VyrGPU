@@ -54,7 +54,7 @@ SYNC_RESULTS = {
     "vkQueueWaitIdle", "vkDeviceWaitIdle", "vkResetFences", "vkSetEvent", "vkResetEvent",
     "vkBeginCommandBuffer", "vkEndCommandBuffer", "vkResetCommandBuffer", "vkResetCommandPool",
     "vkBindBufferMemory", "vkBindImageMemory", "vkBindBufferMemory2", "vkBindImageMemory2",
-    "vkBindBufferMemory2KHR", "vkBindImageMemory2KHR", "vkInvalidateMappedMemoryRanges",
+    "vkBindBufferMemory2KHR", "vkBindImageMemory2KHR",
 }
 CUSTOM = SYNC_COMMANDS | MEMORY_COMMANDS | {name + "KHR" for name in SYNC_COMMANDS | MEMORY_COMMANDS} | {
     "vkGetEventStatus", "vkAllocateCommandBuffers", "vkAllocateMemory", "vkAllocateDescriptorSets",
@@ -62,7 +62,8 @@ CUSTOM = SYNC_COMMANDS | MEMORY_COMMANDS | {name + "KHR" for name in SYNC_COMMAN
     "vkCreateGraphicsPipelines", "vkCreateComputePipelines",
     "vkDestroyDevice", "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkQueueSubmit", "vkQueueBindSparse",
     "vkWaitForFences", "vkGetFenceStatus", "vkMapMemory", "vkUnmapMemory",
-    "vkFlushMappedMemoryRanges", "vkFreeMemory", "vkGetBufferMemoryRequirements", "vkGetImageMemoryRequirements",
+    "vkFlushMappedMemoryRanges", "vkInvalidateMappedMemoryRanges", "vkFreeMemory",
+    "vkGetBufferMemoryRequirements", "vkGetImageMemoryRequirements",
     "vkCreateSwapchainKHR", "vkDestroySwapchainKHR", "vkGetSwapchainImagesKHR", "vkAcquireNextImageKHR",
     "vkAcquireNextImage2KHR", "vkQueuePresentKHR",
 }

@@ -35,12 +35,18 @@ def render(folder, gpu=None):
     hashes = re.search(r"last frame hash ([0-9a-f]{16}); run hash ([0-9a-f]{16})", output)
     if not hashes:
         raise SystemExit("Missing vk_spin hashes")
-    return hashes.groups()
+    mapped = re.search(r"Mapped range checks passed \(unit (\d+), source (\w+), destination (\w+)\)", output)
+    if not mapped:
+        raise SystemExit("Missing flush and invalidation checks")
+    return hashes.groups(), int(mapped.group(1))
 
 
-def twin_hashes(log, index):
+def twin_hashes(log, index, unit):
     if f"GPU0 and GPU{index} identical (244 bytes, hash " not in log:
         raise SystemExit(f"GPU{index}: missing or incorrect partial buffer readback")
+    invalidated = re.findall(rf"VERIFY invalidate: GPU0 and GPU{index} identical \((\d+) bytes,", log)
+    if [int(n) for n in invalidated] != [unit, 2 * unit]:
+        raise SystemExit(f"GPU{index}: incorrect explicitly invalidated ranges")
     # Only the frame readbacks have this size. The staging and uniform
     # buffers are also mapped but do not contain rendered pixels.
     size = 256 * 256 * 4
@@ -63,7 +69,7 @@ def main():
         broadcast = root / "broadcast"
         log = ""
         try:
-            primary = render(broadcast)
+            primary, unit = render(broadcast)
         finally:
             path = broadcast / "vyrgpu.log"
             if path.exists():
@@ -80,8 +86,8 @@ def main():
         if "no twin" in log or "failed" in log:
             raise SystemExit("Mirror failure reported in build/vk_sync.log")
         for i, name in enumerate(members):
-            mirrored = primary if i == 0 else twin_hashes(log, i)
-            native = render(root / f"native{i}", name)
+            mirrored = primary if i == 0 else twin_hashes(log, i, unit)
+            native, _ = render(root / f"native{i}", name)
             if mirrored != native:
                 raise SystemExit(f"{name}: broadcast {mirrored} differs from native {native}")
             print(f"GPU{i} {name}: last frame and run hashes match native")

@@ -272,17 +272,35 @@ bool verify_enabled() {
   return v != 0;
 }
 
-static void copy_to_twins(Dev* d, MappedRange& m, VkDeviceSize off, VkDeviceSize size) {
+static void copy_to_twins(Dev* d, const MappedRange& m, VkDeviceSize off, VkDeviceSize size) {
   if (off >= m.size) return;
   size = std::min(size, m.size - off);
   for (int g = 1; g < d->n; ++g)
-    if (m.pg[g]) memcpy(static_cast<char*>(m.pg[g]) + off, static_cast<char*>(m.p0) + off, size_t(size));
+    if (m.pg[g]) memcpy(static_cast<char*>(m.pg[g]) + off, static_cast<char*>(m.pg[0]) + off, size_t(size));
 }
 
-static VkResult flush_twin(Dev* d, int g, VkDeviceMemory mem0, VkDeviceSize off, VkDeviceSize size) {
-  Ctx c{d, g, &arena()};
-  VkMappedMemoryRange r{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, c.h(mem0), off, size};
-  return d->fn[g].vkFlushMappedMemoryRanges(d->dev[g], 1, &r);
+static void verify_range(Dev* d, const MappedRange& m, size_t off, size_t size, const char* operation) {
+  if (!verify_enabled()) return;
+  const auto* a = static_cast<const uint8_t*>(m.pg[0]) + off;
+  for (int g = 1; g < d->n; ++g) {
+    const auto* b = static_cast<const uint8_t*>(m.pg[g]) + off;
+    size_t first = SIZE_MAX, diff = 0;
+    uint64_t h0 = 1469598103934665603ull, hg = h0;
+    for (size_t i = 0; i < size; ++i) {
+      if (a[i] != b[i]) {
+        if (!diff) first = i;
+        ++diff;
+      }
+      h0 = (h0 ^ a[i]) * 1099511628211ull;
+      hg = (hg ^ b[i]) * 1099511628211ull;
+    }
+    if (diff)
+      vlog("VERIFY %s: GPU0 vs GPU%d differ in %zu of %zu bytes (first at %zu); hash GPU0 %016llx GPU%d %016llx",
+           operation, g, diff, size, first, (unsigned long long)h0, g, (unsigned long long)hg);
+    else
+      vlog("VERIFY %s: GPU0 and GPU%d identical (%zu bytes, hash %016llx)", operation, g, size,
+           (unsigned long long)h0);
+  }
 }
 
 static void sync_mapped(Dev* d) {
@@ -295,10 +313,10 @@ static void sync_mapped(Dev* d) {
 
 static VkResult map_twins(Dev* d, VkDeviceMemory mem, VkDeviceSize offset, VkDeviceSize size, void** pp) {
   MappedRange m{};
-  m.mem0 = mem;
-  m.p0 = *pp;
+  m.memory[0] = mem;
+  m.pg[0] = *pp;
   m.offset = offset;
-  VkDeviceMemory handles[kMaxGpus] = {mem};
+  auto& handles = m.memory;
   int mapped = 1;
   auto rollback = [&](VkResult result) {
     for (int g = mapped - 1; g >= 0; --g) d->fn[g].vkUnmapMemory(d->dev[g], handles[g]);
@@ -329,27 +347,9 @@ static VkResult map_twins(Dev* d, VkDeviceMemory mem, VkDeviceSize offset, VkDev
   } catch (const std::bad_alloc&) {
     return rollback(VK_ERROR_OUT_OF_HOST_MEMORY);
   }
-  if (verify_enabled() && m.size) {
-    // Read-back check: after the application's fence wait both GPUs have
-    // finished, so GPU0's bytes and each twin's bytes must be identical.
-    for (int g = 1; g < d->n; ++g) {
-      if (!m.pg[g]) continue;
-      size_t first = SIZE_MAX, diff = 0;
-      auto* a = static_cast<const uint8_t*>(m.p0);
-      auto* b = static_cast<const uint8_t*>(m.pg[g]);
-      for (size_t i = 0; i < size_t(m.size); ++i)
-        if (a[i] != b[i]) {
-          if (first == SIZE_MAX) first = i;
-          ++diff;
-        }
-      uint64_t h0 = 1469598103934665603ull, hg = h0;
-      for (size_t i = 0; i < size_t(m.size); ++i) h0 = (h0 ^ a[i]) * 1099511628211ull, hg = (hg ^ b[i]) * 1099511628211ull;
-      if (diff) vlog("VERIFY map: GPU0 vs GPU%d differ in %zu of %llu bytes (first at %zu); hash GPU0 %016llx GPU%d %016llx",
-                     g, diff, (unsigned long long)m.size, first, (unsigned long long)h0, g, (unsigned long long)hg);
-      else vlog("VERIFY map: GPU0 and GPU%d identical (%llu bytes, hash %016llx)", g, (unsigned long long)m.size,
-                (unsigned long long)h0);
-    }
-  }
+  // Mapping non-coherent memory does not make device writes visible.
+  // Compare those bytes only after a successful explicit invalidation.
+  if (m.coherent) verify_range(d, m, 0, size_t(m.size), "map");
   return VK_SUCCESS;
 }
 
@@ -363,11 +363,8 @@ static void unmap_twins(Dev* d, VkDeviceMemory mem, bool copy) {
     d->mapped.erase(it);
   }
   if (copy && m.coherent) copy_to_twins(d, m, 0, m.size);
-  ArenaScope as;
   for (int g = 1; g < d->n; ++g) {
-    if (!m.pg[g]) continue;
-    Ctx c{d, g, &arena()};
-    d->fn[g].vkUnmapMemory(d->dev[g], c.h(mem));
+    if (m.pg[g]) d->fn[g].vkUnmapMemory(d->dev[g], m.memory[g]);
   }
 }
 
@@ -958,25 +955,60 @@ VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkUnmapMemory2KHR(VkDevice device, const VkMe
   return unmap_memory2(d, d->fn[0].vkUnmapMemory2KHR, info);
 }
 
-VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkFlushMappedMemoryRanges(VkDevice device, uint32_t n,
-                                                             const VkMappedMemoryRange* r) {
-  Dev* d = dev_of(device);
-  if (!d) return FB(vkFlushMappedMemoryRanges)(device, n, r);
-  VkResult res = d->fn[0].vkFlushMappedMemoryRanges(device, n, r);
-  if (res != VK_SUCCESS || !d->mirror) return res;
-  std::lock_guard lk(d->mem_mu);
-  for (uint32_t i = 0; i < n; ++i) {
-    auto it = d->mapped.find(r[i].memory);
-    if (it == d->mapped.end()) continue;
-    MappedRange& m = it->second;
-    VkDeviceSize off = r[i].offset >= m.offset ? r[i].offset - m.offset : 0;
-    copy_to_twins(d, m, off, r[i].size == VK_WHOLE_SIZE ? m.size : r[i].size);
-    for (int g = 1; g < d->n; ++g) {
-      VkResult rg = flush_twin(d, g, r[i].memory, r[i].offset, r[i].size);
-      if (rg != VK_SUCCESS) return rg;
+// Preserve the original batch on every member. A VK_WHOLE_SIZE range
+// ends at the end of the current mapping, which may be a suballocation.
+static VkResult mapped_ranges(Dev* d, uint32_t n, const VkMappedMemoryRange* ranges, bool flush) try {
+  if (!n || !ranges) return VK_ERROR_VALIDATION_FAILED_EXT;
+  struct Slice {
+    MappedRange map;
+    VkDeviceSize offset, size;
+  };
+  std::vector<Slice> slices;
+  slices.reserve(n);
+  std::vector<VkMappedMemoryRange> translated(ranges, ranges + n);
+  {
+    std::lock_guard lk(d->mem_mu);
+    for (uint32_t i = 0; i < n; ++i) {
+      const auto& r = ranges[i];
+      auto it = d->mapped.find(r.memory);
+      if (it == d->mapped.end() || r.offset < it->second.offset) return VK_ERROR_VALIDATION_FAILED_EXT;
+      const auto& m = it->second;
+      const VkDeviceSize off = r.offset - m.offset;
+      if (off >= m.size) return VK_ERROR_VALIDATION_FAILED_EXT;
+      const VkDeviceSize bytes = r.size == VK_WHOLE_SIZE ? m.size - off : r.size;
+      if (!bytes || bytes > m.size - off) return VK_ERROR_VALIDATION_FAILED_EXT;
+      slices.push_back({m, off, bytes});
     }
+    if (flush)
+      for (const auto& s : slices) copy_to_twins(d, s.map, s.offset, s.size);
   }
-  return res;
+  for (int g = 0; g < d->n; ++g) {
+    for (uint32_t i = 0; i < n; ++i) translated[i].memory = slices[i].map.memory[g];
+    auto fn = flush ? d->fn[g].vkFlushMappedMemoryRanges : d->fn[g].vkInvalidateMappedMemoryRanges;
+    VkResult r = fn(d->dev[g], n, translated.data());
+    if (r != VK_SUCCESS) return r;
+  }
+  if (!flush) {
+    // All member invalidations must succeed before reading any host bytes.
+    for (const auto& s : slices) verify_range(d, s.map, size_t(s.offset), size_t(s.size), "invalidate");
+  }
+  return VK_SUCCESS;
+} catch (const std::bad_alloc&) {
+  return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkFlushMappedMemoryRanges(VkDevice device, uint32_t n,
+                                                             const VkMappedMemoryRange* ranges) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkFlushMappedMemoryRanges)(device, n, ranges);
+  return mapped_ranges(d, n, ranges, true);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL Vyr_vkInvalidateMappedMemoryRanges(VkDevice device, uint32_t n,
+                                                                  const VkMappedMemoryRange* ranges) {
+  Dev* d = dev_of(device);
+  if (!d) return FB(vkInvalidateMappedMemoryRanges)(device, n, ranges);
+  return mapped_ranges(d, n, ranges, false);
 }
 
 VKAPI_ATTR void VKAPI_CALL Vyr_vkFreeMemory(VkDevice device, VkDeviceMemory mem, const VkAllocationCallbacks* a) {
